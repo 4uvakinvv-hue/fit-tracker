@@ -171,6 +171,9 @@
     if (gender === "male") return "когда ты поел в последний раз";
     return "когда был последний приём пищи";
   }
+  function participantRoster() {
+    return people.map(([name,habit,,initial,goal,gender],id)=>({id,name,habit,initial,goal,gender,history:[]}));
+  }
   function participantFeed(state, date) {
     const day = Math.max(0, Math.min(100, dayNumber(state.start,date)));
     return people.map(([name,habit,rate,initial,goal,gender],id) => {
@@ -249,5 +252,5 @@
     return {...initial,...(history.at(-1)??{}),history,adherence:history.length?Math.round(history.filter(x=>x.kept).length/history.length*100):null};
   }
   root.Core = {cycles, speechGenders, lastMeal, agreementLabels, shift, dayNumber, localDate, validDate, create, plan, checks,
-    editEntry, invalidate, review, refeed, lockBaseline, weightProgress, participantFeed, highlights, comment, report, serverReport, serverMember};
+    editEntry, invalidate, review, refeed, lockBaseline, weightProgress, participantFeed, participantRoster, highlights, comment, report, serverReport, serverMember};
 })(typeof module === "object" ? module.exports : globalThis);

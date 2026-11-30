@@ -94,7 +94,7 @@ public final class BoardWidget extends AppWidgetProvider {
             String updated=refreshed>0?"Обновлено "+java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm")
                 .withZone(java.time.ZoneId.of("Europe/Moscow")).format(java.time.Instant.ofEpochMilli(refreshed)):"";
             items.addItem(6, plan(pkg, title, updated, "day"));
-            items.addItem(5, news(pkg, model.optJSONArray("group")));
+            items.addItem(5, news(pkg, model.optJSONArray("group"), model.optJSONArray("groupPreview")));
             items.addItem(3, top);
             items.addItem(4, bottom);
         } else {
@@ -195,11 +195,13 @@ public final class BoardWidget extends AppWidgetProvider {
         return view;
     }
 
-    private static RemoteViews news(String pkg, JSONArray group) {
+    private static RemoteViews news(String pkg, JSONArray group, JSONArray previewGroup) {
         RemoteViews view = new RemoteViews(pkg, R.layout.widget_news);
+        boolean preview = group == null || group.length() == 0;
+        if (preview) group = previewGroup;
         boolean empty = group == null || group.length() == 0;
         view.setViewVisibility(R.id.news_members, empty ? View.GONE : View.VISIBLE);
-        view.setViewVisibility(R.id.news_empty, empty ? View.VISIBLE : View.GONE);
+        view.setViewVisibility(R.id.news_empty, preview ? View.VISIBLE : View.GONE);
         view.setTextViewText(R.id.news_empty, "Первые события после завершения дня.");
         for (int i = 0; i < NEWS.length && !empty; i++) {
             JSONObject person = group.optJSONObject(i);
@@ -207,6 +209,10 @@ public final class BoardWidget extends AppWidgetProvider {
             if (person == null) continue;
             int id = person.optInt("id", -1);
             view.setTextViewText(NAMES[i], person.optString("name") + " ›");
+            view.setViewVisibility(WEIGHTS[i], preview ? View.GONE : View.VISIBLE);
+            view.setViewVisibility(PROGRESS[i], preview ? View.GONE : View.VISIBLE);
+            view.setViewVisibility(EVENTS[i], preview ? View.GONE : View.VISIBLE);
+            view.setViewVisibility(COMMENTS[i], preview ? View.GONE : View.VISIBLE);
             double loss = person.optDouble("loss", 0);
             view.setTextViewText(WEIGHTS[i], number(person.optDouble("weight")) + " кг · " +
                 (loss == 0 ? "0" : loss > 0 ? "↓ " + number(loss) : "↑ " + number(-loss)));

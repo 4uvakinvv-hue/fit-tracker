@@ -87,13 +87,18 @@ final class LiveClient {
     if(!uid.matches("[0-9a-fA-F-]{36}"))throw new IOException();
     String today=LocalDate.now(ZoneId.of("Europe/Moscow")).toString(),from=LocalDate.parse(today).minusDays(13).toString();
     JSONObject result=new JSONObject().put("connected",true).put("userId",uid);
-    JSONArray profile=(JSONArray)req("/rest/v1/profiles?select=name&id=eq."+uid,access,null);if(profile.length()>0)result.put("name",profile.getJSONObject(0).optString("name"));
+    try {
+      JSONArray profile=(JSONArray)req("/rest/v1/profiles?select=name&id=eq."+uid,access,null);
+      if(profile.length()>0)result.put("name",profile.getJSONObject(0).optString("name"));
+    } catch(Exception ignored) {}
     try {
       JSONArray rows=(JSONArray)req("/rest/v1/forma100_baselines?select=measured_on,weight_kg,source&user_id=eq."+uid,access,null);
       if(rows.length()==1)result.put("baseline",rows.getJSONObject(0));
     } catch(Exception e) { result.put("baselineUnavailable",true); }
-    result.put("steps",req("/rest/v1/daily_steps?select=date,steps,updated_at&user_id=eq."+uid+"&date=gte."+from+"&date=lte."+today,access,null));
-    result.put("sessions",req("/rest/v1/sessions?select=date,type,confirmed&user_id=eq."+uid+"&confirmed=eq.true&date=gte."+from+"&date=lte."+today,access,null));
+    try { result.put("steps",req("/rest/v1/daily_steps?select=date,steps,updated_at&user_id=eq."+uid+"&date=gte."+from+"&date=lte."+today,access,null)); }
+    catch(Exception ignored) {}
+    try { result.put("sessions",req("/rest/v1/sessions?select=date,type,confirmed&user_id=eq."+uid+"&confirmed=eq.true&date=gte."+from+"&date=lte."+today,access,null)); }
+    catch(Exception ignored) {}
     try {JSONObject fs=(JSONObject)req("/functions/v1/fatsecret",access,new JSONObject().put("action","status"));JSONObject snap=fs.optJSONObject("snapshot");result.put("lastSyncedAt",fs.opt("lastSyncedAt"));result.put("days",snap==null?new JSONArray():snap.optJSONArray("days"));result.put("fatsecretConnected",fs.optBoolean("connected"));}catch(Exception e){result.put("days",new JSONArray()).put("fatsecretConnected",false);}
     try {result.put("reports",req("/rest/v1/forma100_daily_reports?select=report_day,program_day,participants,curator_text,curator_source,input_status,generated_at,ai_at&user_id=eq."+uid+"&report_day=lt."+today+"&order=report_day.desc&limit="+limit,access,null));}
     catch(Exception e){result.put("reportsUnavailable",true);}

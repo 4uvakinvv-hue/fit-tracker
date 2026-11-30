@@ -3,6 +3,7 @@ const C = globalThis.Core;
 const app = document.querySelector("#app");
 const nav = document.querySelector("#nav");
 const routes = {today:"Сегодня", group:"Новости группы", day:"Мой день", stats:"Статистика", curator:"Диалог", profile:"Профиль"};
+const routeOrder = Object.keys(routes);
 const tiles = [["group","people","Новости группы","Что творит компания"],["day","calendar","Мой день","План и договорённости"],
   ["stats","chart","Статистика","Вес, КБЖУ и привычки"],["curator","dialog","Диалог","Написать куратору"]];
 const memberRoute = /^member-[0-8]$/;
@@ -20,7 +21,7 @@ if (state?.accountId && !legacy && (Object.keys(state.entries ?? {}).length || s
 const ownLegacy=()=>legacy?.accountId===state?.accountId?legacy:null;
 
 let live = null; let syncing = false; let syncNotice = "";
-let view = location.hash.slice(1);
+let view = route(location.hash.slice(1));
 let selectedDate;
 let photo = "";
 let renderedDate;
@@ -30,6 +31,12 @@ let draft = "";
 let draftId = null;
 let mealResult = null;
 let mealLoading = false;
+let loginPending = false;
+let loginInput = {email:"",password:""};
+let loginNotice = "";
+let swipeStart = null;
+let tabTouch = null;
+const editedForms = new WeakSet();
 const serverReady = () => Boolean(live?.connected && live?.program);
 const clockLabel = value => new Date(value).toLocaleString("ru-RU", {timeZone:"Europe/Moscow"});
 
@@ -65,10 +72,26 @@ function save() {
   localStorage.setItem(key, JSON.stringify(clean));
   if (state?.mode === "manual") localStorage.setItem(manualKey, JSON.stringify(clean));
 }
+function route(id) {
+  return Object.hasOwn(routes,id) || memberRoute.test(id) ? id : "today";
+}
 function go(id) {
-  view = Object.hasOwn(routes,id) || memberRoute.test(id) ? id : "today";
+  const next = route(id);
+  if (next === view) return;
+  const login = app.querySelector("#live-login");
+  if (login) {
+    loginInput = {email:login.elements.email.value,password:login.elements.password.value};
+  }
+  view = next;
   if (location.hash !== "#"+view) history.replaceState(null,"","#"+view);
   window.scrollTo(0,0);
+  render();
+}
+function refreshActiveView() {
+  if (loginPending || [...app.querySelectorAll("form")].some(f=>editedForms.has(f)||f.contains(document.activeElement))) {
+    updateLoginForm();
+    return;
+  }
   render();
 }
 function labelDay(goal) {
@@ -102,22 +125,27 @@ function getClosedReport(today) {
 }
 function render() {
   const badge = document.querySelector("#mode");
-  nav.innerHTML = "";
+  const activeTab = memberRoute.test(view) ? "group" : view;
+  for (const tab of nav.children) {
+    if (tab.dataset.action === "go:"+activeTab) tab.setAttribute("aria-current","page");
+    else tab.removeAttribute("aria-current");
+  }
+  const today = now();
+  renderedDate = today;
   if (!state) {
     badge.textContent = "";
     document.body.classList.remove("dashboard");
-    app.innerHTML = heading("Начать программу","100 дней") + card("Личный профиль",profileForm()) +
-      connectionCard();
+    if (view === "group") app.innerHTML = screenGroup(today,null,null);
+    else if (memberRoute.test(view)) app.innerHTML = screenMember(today,null,Number(view.slice(7)));
+    else app.innerHTML = heading(routes[view],"100 дней") + connectionCard() +
+      (view === "profile" ? card("Ручной режим",profileForm()) : "");
+    updateLoginForm(true);
     updateWidget(null);
     return;
   }
   badge.textContent = source();
   badge.className = state.mode === "demo" ? "demo" : "";
-  if (!Object.hasOwn(routes,view) && !memberRoute.test(view)) view = "today";
   document.body.classList.toggle("dashboard",view === "today");
-  nav.innerHTML = Object.entries(routes).map(([id,label])=>'<button data-action="go:'+id+'"'+(view===id?' aria-current="page"':'')+'>'+label+'</button>').join("");
-  const today = now();
-  renderedDate = today;
   const goal = C.plan(state,today);
   const closed = getClosedReport(today);
   save();
@@ -125,6 +153,7 @@ function render() {
   const screens = {today:screenToday,day:screenDay,group:screenGroup,stats:screenStats,curator:screenCurator,profile:screenProfile};
   const body = memberRoute.test(view) ? screenMember(today,closed,Number(view.slice(7))) : screens[view](today,goal,closed,model);
   app.innerHTML = (notice ? '<p class="card" role="status">'+escape(notice)+'</p>' : "") + body;
+  updateLoginForm(true);
   const scale = app.querySelector(".weight-axis");
   if (scale) {
     scale.style.setProperty("--actual",100*model.progress.currentAt+"%");
@@ -144,7 +173,7 @@ function boardModel(today,goal,closed) {
   const checkpoint = goal.day < 1 ? "Старт "+short(state.start) :
     next === goal.day ? "Сегодня контрольная точка" :
     next ? "До контрольной точки · "+(next-goal.day)+" дн." : goal.day <= 100 ? "До завершения · "+(100-goal.day)+" дн." : "Программа завершена";
-  return {progress, group, checkpoint, demo:false, actual: {kcal:entry.kcal??null, protein:entry.protein??null, fat:entry.fat??null, carbs:entry.carbs??null, steps:actual?.steps??null, workouts:live?.connected&&Array.isArray(live.sessions)?sessions.length:null}, sync:syncNotice|| (live?.lastSyncedAt?"FatSecret: "+new Date(live.lastSyncedAt).toLocaleString("ru-RU"):"Нет свежей синхронизации"),
+  return {progress, group, groupPreview:C.participantRoster().slice(0,3).map(({id,name})=>({id,name})), checkpoint, demo:false, actual: {kcal:entry.kcal??null, protein:entry.protein??null, fat:entry.fat??null, carbs:entry.carbs??null, steps:actual?.steps??null, workouts:live?.connected&&Array.isArray(live.sessions)?sessions.length:null}, sync:syncNotice|| (live?.lastSyncedAt?"FatSecret: "+new Date(live.lastSyncedAt).toLocaleString("ru-RU"):"Нет свежей синхронизации"),
     subtitle:goal.day >= 1 && goal.day <= 100 ? "День "+goal.day+" из 100 · "+(state.accountId && live?.program?.cycle?.status!=="verified" ? "Цикл не подтверждён" : C.cycles[goal.cycle].label+" цикл") : goal.stage,
     brief:closed?.comment ?? (state.accountId&&live?.reportsUnavailable?"Серверный отчёт недоступен. Повторим синхронизацию.":"Запиши утренний вес и питание. Первый разбор появится после закрытия дня."),
     stamp:closed ? ("За "+short(closed.date)+(closed.commentSource==="chatgpt"?" · AI":closed.commentSource==="rules"?" · Авторазбор":"")) : state.accountId&&live?.reportsUnavailable?"Отчёт недоступен":"Начало программы",
@@ -171,8 +200,13 @@ function coachCard(model) {
   return '<section class="board-card board-coach"><div class="card-head">' + icon('crown') + '<div><h2>Куратор</h2><small>'+escape(model.stamp)+'</small></div></div>'+
     '<div class="coach-body"><img class="coach-photo" src="art/hood.webp" alt="Куратор в капюшоне"><p class="coach-copy">'+escape(model.brief)+'</p></div><div class="promise-list">'+(model.promises.length ? '<b>Договорённости</b><p>'+model.promises.map(escape).join(" · ")+'</p>' : "")+'</div></section>';
 }
-function avatar(member) {
-  return '<img class="avatar" src="art/member_'+member.id+'.webp" alt="">';
+function avatar(member, large=false) {
+  return '<img class="avatar'+(large?' member-portrait':'')+'" src="art/member_'+member.id+'.webp" alt="'+(large?escape(member.name):'')+'">';
+}
+function rosterTile(member) {
+  return '<button type="button" class="news-tile roster-tile" data-action="go:member-'+member.id+'">'+
+    '<span class="news-head">'+avatar(member)+'<b>'+escape(member.name)+'</b></span>'+
+    '<span class="news-copy">'+escape(member.habit)+'</span></button>';
 }
 function memberTile(member) {
   const loss = member.loss > 0 ? '↓ '+n(member.loss)+' кг' : member.loss < 0 ? '↑ '+n(-member.loss)+' кг' : '0 кг';
@@ -185,7 +219,7 @@ function screenToday(today,goal,closed,model) {
   const shortcuts = tiles.map(([route,symbol,label,desc])=>'<button type="button" data-action="go:'+route+'">'+icon(symbol)+'<span><b>'+label+'</b><small>'+desc+'</small></span><span aria-hidden="true">›</span></button>').join("");
   return weightCard(model)+coachCard(model)+actualCard(model)+
     '<section class="board-card news-board"><h2 class="news-title">' + icon('people') + 'Новости группы</h2>'+
-      (model.group.length ? '<div class="news-grid">'+model.group.map(memberTile).join("")+'</div>' : '<p>Первые события после завершения дня.</p>')+
+      '<div class="news-grid">'+(model.group.length ? model.group.map(memberTile) : C.participantRoster().slice(0,3).map(rosterTile)).join("")+'</div>'+
       '</section><div class="board-nav">'+shortcuts+'</div><button type="button" class="day-band" data-action="go:day">' + icon('cutlery') + '<span><b>'+escape(
         model.kcal ? "Сегодня: "+n(model.kcal)+" ккал · БЖУ "+model.macros : "Сегодня: калораж ждёт согласования")+'</b><small>'+
         escape(model.checkpoint)+'</small></span><span aria-hidden="true">›</span></button>';
@@ -224,23 +258,22 @@ function screenDay(today,goal,closed) {
       "Сохранить день"));
 }
 function screenGroup(today,goal,closed) {
-  const date = closed?.date ?? C.shift(state.start,-1);
-  const group = state.accountId ? (closed?.group??C.participantFeed(state,C.shift(state.start,-1))) : C.participantFeed(state,date);
-  const introduction=localStorage.getItem("forma100.group.intro") === (state.accountId??"manual") ? "" :
+  const group = closed?.group ?? C.participantRoster();
+  const introduction=localStorage.getItem("forma100.group.intro") === (state?.accountId??"manual") ? "" :
     card("Знакомство с группой",'<p>В группе девять вымышленных персонажей. Их истории развиваются на протяжении программы.</p>'+
       button("Понятно","groupIntroSeen"));
-  return heading("Новости группы",closed ? short(date) : labelDay(goal))+introduction+
-    '<div class="group-grid">'+group.map(memberTile).join("")+'</div>';
+  return heading("Новости группы",closed ? short(closed.date) : goal ? labelDay(goal) : "Участники")+introduction+
+    '<div class="group-grid">'+group.map(closed ? memberTile : rosterTile).join("")+'</div>';
 }
 function screenMember(today,closed,id) {
-  let member;
-  if(state.accountId){
-    member=C.serverMember(state,id,live?.reports);
-  }else member=C.participantFeed(state,closed?.date??C.shift(state.start,-1))[id];
+  const member = !state ? C.participantRoster()[id] : state.accountId
+    ? C.serverMember(state,id,live?.reports) : closed ? C.participantFeed(state,closed.date)[id] : C.participantRoster()[id];
   return '<div class="actions">'+button("К новостям группы","go:group")+'</div>'+
     heading(member.name,member.gender === "female" ? "Виртуальная участница" : "Виртуальный участник")+
-    (member.profession ? card("О себе",avatar(member)+'<p>'+escape(member.profession)+' · '+n(member.age)+' лет</p><p>'+escape(member.family)+'</p><p>'+escape(member.reason)+'</p><p class="muted">Трудная ситуация · '+escape(member.trigger)+'</p>') : "")+card("Прогресс",'<p>'+escape(member.habit)+'</p><p>Старт '+n(member.initial)+' кг · сейчас '+n(member.weight)+' кг · цель '+n(member.goal)+' кг</p>'+
-    '<progress value="'+member.progress+'" max="100" aria-label="Прогресс к цели"></progress><p>Соблюдение договорённостей · '+n(member.adherence)+(member.adherence==null?"":"% дней")+'</p>')+
+    card("О себе",avatar(member,true)+'<p>'+escape(member.habit)+'</p>'+
+      (member.profession ? '<p>'+escape(member.profession)+' · '+n(member.age)+' лет</p><p>'+escape(member.family)+'</p><p>'+escape(member.reason)+'</p><p class="muted">Трудная ситуация · '+escape(member.trigger)+'</p>' : ""))+
+    (member.history.length ? card("Прогресс",'<p>Старт '+n(member.initial)+' кг · сейчас '+n(member.weight)+' кг · цель '+n(member.goal)+' кг</p>'+
+    '<progress value="'+member.progress+'" max="100" aria-label="Прогресс к цели"></progress><p>Соблюдение договорённостей · '+n(member.adherence)+(member.adherence==null?"":"% дней")+'</p>') : "")+
     card("История",member.history.length ? '<ul class="entries">'+[...member.history].reverse().map(event=>'<li><b>'+short(event.date)+'</b><p>'+
     escape(event.event)+'</p><p class="muted">'+escape(event.coach)+'</p>'+(event.dialogue?'<p>'+escape(event.dialogue)+'</p>':"")+'</li>').join("")+'</ul>' : '<p>Пока без событий.</p>');
 }
@@ -355,21 +388,58 @@ window.receiveWrite = result => {
 window.receiveMeals = result => {
   mealLoading=false;
   mealResult=result;
-  if (view==="day" && result.date===(selectedDate??now())) app.querySelector(".fatsecret-meals").outerHTML=mealCard(result.date);
+  const panel=app.querySelector(".fatsecret-meals");
+  if (panel && view==="day" && result.date===(selectedDate??now())) panel.outerHTML=mealCard(result.date);
 };
 app.addEventListener("input",event=>{
+  if (event.target.form) editedForms.add(event.target.form);
   if (event.target.matches("#message textarea")) {
     if (draft!==event.target.value && !saving) draftId=null;
     draft=event.target.value;
   }
 });
 app.addEventListener("change",event=>{
+  if (event.target.form) editedForms.add(event.target.form);
   if (event.target.matches("#diary [name=date]") && C.validDate(event.target.value)) {
     const data = new FormData(event.target.form);
     if (Object.keys(state.entries[data.get("date")] ?? {}).length === 0 && data.get("date") === selectedDate) return;
     selectedDate = data.get("date");
     render();
   }
+});
+app.addEventListener("touchstart",event=>{
+  const touch = event.touches[0];
+  swipeStart = event.touches.length === 1 && !event.target.closest("input,select,textarea,label,[contenteditable]")
+    ? {id:touch.identifier,x:touch.clientX,y:touch.clientY} : null;
+},{passive:true});
+app.addEventListener("touchcancel",()=>{ swipeStart=null; });
+app.addEventListener("touchend",event=>{
+  const start = swipeStart;
+  swipeStart=null;
+  if (!start || event.touches.length) return;
+  const end = [...event.changedTouches].find(t=>t.identifier===start.id);
+  if (!end) return;
+  const dx = end.clientX-start.x, dy = end.clientY-start.y;
+  if (Math.abs(dx)<55 || Math.abs(dx)<Math.abs(dy)*1.45) return;
+  const step = dx < 0 ? 1 : -1;
+  const next = memberRoute.test(view)
+    ? (Number(view.slice(7))+step)
+    : routeOrder[routeOrder.indexOf(view)+step];
+  if (typeof next === "number" ? next<0 || next>8 : !next) return;
+  event.preventDefault();
+  go(typeof next === "number" ? "member-"+next : next);
+},{passive:false});
+nav.addEventListener("pointerdown",event=>{
+  const tab=event.target.closest("button");
+  tabTouch=event.pointerType==="touch" && tab
+    ? {id:event.pointerId,tab,x:event.clientX,y:event.clientY} : null;
+});
+nav.addEventListener("pointercancel",()=>{tabTouch=null;});
+nav.addEventListener("pointerup",event=>{
+  const start=tabTouch;
+  tabTouch=null;
+  if (!start || start.id!==event.pointerId || start.tab!==event.target.closest("button")) return;
+  if (Math.hypot(event.clientX-start.x,event.clientY-start.y)<=12) go(start.tab.dataset.action.slice(3));
 });
 document.addEventListener("click",event=>{
   const action = event.target.closest("[data-action]")?.dataset.action;
@@ -378,7 +448,7 @@ document.addEventListener("click",event=>{
   if (action === "toggleMacros") { state.macroUnit = state.macroUnit === "grams" ? "percent" : "grams"; render(); return; }
   if (action === "syncLive") { requestLive(); return; }
   if (action === "groupIntroSeen") {
-    localStorage.setItem("forma100.group.intro",state.accountId??"manual");
+    localStorage.setItem("forma100.group.intro",state?.accountId??"manual");
     render();
     return;
   }
@@ -403,7 +473,15 @@ app.addEventListener("submit",event=>{
   const tri = id => data.get(id)==="" ? null : data.get(id)==="yes";
   try {
     switch(f.getAttribute("id")) {
-      case "live-login": { const email=String(data.get("email")||"").trim(); const password=String(data.get("password")||""); if(!window.AndroidBoard) throw new Error("Подключение доступно в Android"); syncing=true; window.AndroidBoard.loginLive(email,password); f.reset(); render(); return; }
+      case "live-login": {
+        if (loginPending) return;
+        loginInput={email:String(data.get("email")??""),password:String(data.get("password")??"")};
+        loginPending=true;
+        loginNotice="";
+        updateLoginForm();
+        window.AndroidBoard.loginLive(loginInput.email.trim(),loginInput.password);
+        return;
+      }
       case "profile-form": {
         const name = data.get("name").trim();
         if (!name) throw new Error("Введите имя");
@@ -488,8 +566,18 @@ app.addEventListener("submit",event=>{
   }
 });
 window.showSection = go;
-window.receivePhoto = uri => { photo = /^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(uri) ? uri : ""; render(); };
-window.refreshBoard = () => { if (renderedDate !== now()) {selectedDate=undefined;render();} };
+window.receivePhoto = uri => {
+  const next = /^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(uri) ? uri : "";
+  if (next===photo) return;
+  photo=next;
+  if (view==="profile") refreshActiveView();
+};
+window.refreshBoard = () => {
+  if (renderedDate !== now()) {
+    if (!app.querySelector("#diary") || !editedForms.has(app.querySelector("#diary"))) selectedDate=undefined;
+    refreshActiveView();
+  }
+};
 window.refreshLive = requestLive;
 window.addEventListener("hashchange",()=>go(location.hash.slice(1)));
 window.addEventListener("visibilitychange",()=>{if (!document.hidden) window.refreshBoard();});
@@ -497,7 +585,21 @@ setInterval(window.refreshBoard,15000);
 function connectionCard(){
   if(!window.AndroidBoard) return card("Подключение FORMA","<p>Авторизация и синхронизация доступны в Android-версии. Здесь только ручной ввод.</p>");
   if(live?.connected) return card("Подключение FORMA","<p>Аккаунт подключён. "+escape(syncNotice)+"</p><div class='actions'>"+button("Обновить данные","syncLive")+button("Выйти","logoutLive")+"</div>");
-  return card("Войти в FORMA", "<p>Используй тот же аккаунт, что в FORMA. Пароль не сохраняется.</p>"+form("live-login",textInput("Email","email","",'type="email" required autocomplete="username"')+textInput("Пароль","password","",'type="password" required autocomplete="current-password"'),"Войти")+"<p role='status'>"+escape(syncNotice||(syncing?"Подключение…":""))+"</p>");
+  return card("Войти в FORMA", "<p>Используй тот же аккаунт, что в FORMA.</p>"+
+    form("live-login",textInput("Email","email","",'type="email" required maxlength="320" autocomplete="username"')+
+      textInput("Пароль","password","",'type="password" required maxlength="1024" autocomplete="current-password"'),"Войти")+
+    '<p id="login-status" role="status"></p>');
+}
+function updateLoginForm(restore=false) {
+  const f=app.querySelector("#live-login");
+  if (!f) return;
+  if (restore) {
+    f.elements.email.value=loginInput.email;
+    f.elements.password.value=loginInput.password;
+  }
+  f.querySelector("button").disabled=loginPending;
+  f.querySelector(".form-error").textContent=loginNotice;
+  app.querySelector("#login-status").textContent=loginPending ? "Входим в FORMA…" : loginNotice ? "" : syncNotice;
 }
 function actualCard(model){const a=model.actual;return card("Факт за сегодня",'<div class="grid metrics"><div><small>Калории</small><strong>'+n(a.kcal)+'</strong></div><div><small>Шаги / 10 000</small><strong>'+n(a.steps)+'</strong></div></div><p>БЖУ: '+n(a.protein)+' / '+n(a.fat)+' / '+n(a.carbs)+' г</p><p class="muted">'+escape(model.sync)+'</p>');}
 function clearImported(target){
@@ -530,11 +632,19 @@ function mergeLive(data){
  C.invalidate(state);
 }
 let lastRequest=0;
-function requestLive(){if(!window.AndroidBoard||syncing)return;syncing=true;lastRequest=Date.now();window.AndroidBoard.refreshLive();}
+function requestLive(){if(!window.AndroidBoard||syncing||loginPending)return;syncing=true;lastRequest=Date.now();window.AndroidBoard.refreshLive();}
 window.receiveLive = data => {
+ const openedSession=data.connected && (!live?.connected || live.userId!==data.userId);
  syncing=false;
- if(data.loggedOut){state=null;live=null;legacy=null;localStorage.removeItem("forma100.group.intro");localStorage.removeItem(legacyKey);draft="";draftId=null;mealResult=null;localStorage.removeItem(key);localStorage.removeItem(manualKey);syncNotice="Вы вышли";render();return;}
- if(data.error){syncNotice=data.error; if(live)live={...live,steps:[],sessions:[],reportsUnavailable:true};if(state){clearImported(state);C.invalidate(state);}render();return;}
+ if(loginPending&&!data.loginResult&&!data.loggedOut)return;
+ if(data.loginResult){
+   loginPending=false;
+   loginNotice=data.error??"";
+   if(data.error){updateLoginForm();return;}
+   loginInput={email:"",password:""};
+ }
+ if(data.loggedOut){state=null;live=null;legacy=null;loginPending=false;loginInput={email:"",password:""};loginNotice="";localStorage.removeItem("forma100.group.intro");localStorage.removeItem(legacyKey);draft="";draftId=null;mealResult=null;localStorage.removeItem(key);localStorage.removeItem(manualKey);syncNotice="Вы вышли";render();return;}
+ if(data.error){syncNotice=data.error;refreshActiveView();return;}
  if(data.connected){if(state?.accountId && state.accountId!==data.userId){state=null;legacy=null;localStorage.removeItem(legacyKey);localStorage.removeItem(key);localStorage.removeItem(manualKey);}
    if(!state&&data.baseline?.measured_on&&C.validDate(data.baseline.measured_on)) {state=C.create(data.name||"Участник",data.baseline.measured_on,"Europe/Moscow");state.accountId=data.userId;state.mode="live";}
    if(state&&data.baseline?.measured_on&&C.validDate(data.baseline.measured_on)){state.start=data.baseline.measured_on;state.zone="Europe/Moscow";}
@@ -542,15 +652,16 @@ window.receiveLive = data => {
    if(!data.program&&live?.userId===data.userId&&live.program) data.program=live.program;
    data.receivedAt=Date.now();live=data;syncNotice=data.fatsecretConnected&&data.lastSyncedAt?"FatSecret: "+new Date(data.lastSyncedAt).toLocaleString("ru-RU"):"FatSecret: нет свежих данных";
    mergeLive(data);
-   if (view==="day" && app.contains(document.activeElement) && document.activeElement.matches("input,select,textarea")) return;
  }else{live=null;syncNotice="Войдите в аккаунт FORMA";if(state?.accountId){clearImported(state);C.invalidate(state);}}
- render();
+ if(data.loginResult||openedSession)render();
+ else refreshActiveView();
 };
 setInterval(()=>{
   if (document.hidden || saving || !live?.connected) return;
   const queued=view==="curator" && live.program?.turns?.some(t=>["queued","processing"].includes(t.status));
   if (Date.now()-lastRequest>(queued?25000:300000)) requestLive();
 },15000);
+nav.innerHTML=routeOrder.map(id=>'<button type="button" data-action="go:'+id+'">'+(id==="group"?"Группа":routes[id])+'</button>').join("");
 render();
 
 requestLive();

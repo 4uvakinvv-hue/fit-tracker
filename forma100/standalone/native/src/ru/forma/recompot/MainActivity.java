@@ -62,9 +62,10 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath();
-                if ("https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && path != null && (TYPES.containsKey(path) || path.matches("/art/icon_(people|calendar|chart|dialog|crown|cutlery|target)\\.png"))) {
+                String contentType = assetType(path);
+                if ("https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && contentType != null) {
                     try {
-                        return new WebResourceResponse(TYPES.getOrDefault(path, "image/png"), "UTF-8", 200, "OK",
+                        return new WebResourceResponse(contentType, contentType.startsWith("image/") ? null : "UTF-8", 200, "OK",
                             Map.of("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src 'none'"),
                             getAssets().open(path.substring(1)));
                     } catch (IOException ignored) {}
@@ -80,6 +81,13 @@ public final class MainActivity extends Activity {
         });
         setContentView(web);
         web.loadUrl(ORIGIN + "/index.html");
+    }
+
+    static String assetType(String path) {
+        if (path == null) return null;
+        if (path.matches("/art/member_[0-8]\\.webp")) return "image/webp";
+        if (path.matches("/art/icon_(people|calendar|chart|dialog|crown|cutlery|target)\\.png")) return "image/png";
+        return TYPES.get(path);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -121,10 +129,28 @@ public final class MainActivity extends Activity {
         catch(Exception ignored) {}
     }
     private void liveError(String message) { try { deliverLive(new JSONObject().put("error",message)); } catch(Exception ignored){} }
+    private void loginError(String message) {
+        try { deliverLive(new JSONObject().put("loginResult",true).put("error",message)); }
+        catch(Exception ignored) {}
+    }
     public final class BoardBridge {
         @JavascriptInterface public void loginLive(String email,String password) {
-            if(email==null||password==null||email.length()>320||password.length()>1024)return;
-            io.execute(()->{try{synchronized(LiveClient.LOCK){JSONObject d=live.login(email,password);deliverLive(d);RefreshJob.ensure(MainActivity.this);}}catch(LiveClient.HttpError e){liveError(e.status==400||e.status==401?"Проверь email и пароль FORMA":"Сервис недоступен");}catch(Exception e){liveError("Не удалось подключиться. Проверь интернет.");}});
+            if(email==null||password==null||email.length()>320||password.length()>1024){
+                loginError("Проверь email и пароль FORMA");
+                return;
+            }
+            io.execute(()->{
+                try {
+                    synchronized(LiveClient.LOCK) {
+                        JSONObject data=live.login(email,password);
+                        deliverLive(data.put("loginResult",true));
+                        RefreshJob.ensure(MainActivity.this);
+                    }
+                } catch(LiveClient.HttpError e) {
+                    loginError(e.status==400||e.status==401?"Проверь email и пароль FORMA":
+                        e.status==429?"Слишком много попыток входа. Попробуй позже.":"Сервис недоступен");
+                } catch(Exception e) { loginError("Не удалось подключиться. Проверь интернет."); }
+            });
         }
         @JavascriptInterface public void refreshLive() {
             io.execute(()->{try{synchronized(LiveClient.LOCK){JSONObject d=live.refresh();deliverLive(d);if(d.optBoolean("connected"))RefreshJob.ensure(MainActivity.this);}}catch(Exception e){liveError("Синхронизация недоступна. Данные могут быть устаревшими.");}});
