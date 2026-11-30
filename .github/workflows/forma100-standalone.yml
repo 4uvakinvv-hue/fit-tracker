@@ -21,9 +21,9 @@ jobs:
           node-version: '22'
       - name: Verify isolated source and unpack
         run: |
-          echo 'fe5d975b44a85f52dfd97803df7ece083f1b5ceda558820824897f1a174b51fc  forma100/FORMA-100-0.5-build-input.zip' | sha256sum -c -
+          echo '2230af6320c7e5a4b6199256d7a6fd1e9f43bac9b1a96a6fa3515ba0f424ade1  forma100/FORMA-100-0.6-build-input.zip' | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/forma100"
-          unzip -q forma100/FORMA-100-0.5-build-input.zip -d "$RUNNER_TEMP/forma100"
+          unzip -q forma100/FORMA-100-0.6-build-input.zip -d "$RUNNER_TEMP/forma100"
       - name: Test
         run: cd "$RUNNER_TEMP/forma100" && node --test tests/core.test.cjs tests/adapters.test.mjs
       - name: Use preinstalled Android SDK
@@ -41,13 +41,13 @@ jobs:
           export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           export RECOMPOT_KEYSTORE="$RUNNER_TEMP/forma100-test.jks"
           export RECOMPOT_KEY_PASSWORD="$(openssl rand -hex 24)"
-          export RECOMPOT_OUT="$RUNNER_TEMP/FORMA-100-0.5-test.apk"
+          export RECOMPOT_OUT="$RUNNER_TEMP/FORMA-100-0.6-test.apk"
           keytool -genkeypair -keystore "$RECOMPOT_KEYSTORE" -storepass "$RECOMPOT_KEY_PASSWORD" -keypass "$RECOMPOT_KEY_PASSWORD" -alias forma100-test -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=FORMA 100 test build'
           bash native/build.sh
           "$ANDROID_BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RECOMPOT_OUT"
           rm -f "$RECOMPOT_KEYSTORE"
       - uses: actions/upload-artifact@v4
         with:
-          name: FORMA-100-0.5-test-apk
-          path: ${{ runner.temp }}/FORMA-100-0.5-test.apk
+          name: FORMA-100-0.6-test-apk
+          path: ${{ runner.temp }}/FORMA-100-0.6-test.apk
           if-no-files-found: error

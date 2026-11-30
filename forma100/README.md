@@ -1,2 +1,2 @@
-# FORMA 100% 0.5 standalone test
-Live authenticated FORMA and FatSecret read-only integration, no demo, compact coach. Existing production unchanged. Tests and APK signing in CI; device login not yet tested. Ephemeral test signing key does not upgrade 0.4. No personal data in source. No unattended widget refresh, live AI or food item detail yet.
+# FORMA 100% 0.6 standalone test
+One-time immutable initial weight retrieved from a dedicated RLS-protected owner-only baseline table; no personal values in source. Daily FatSecret data remains separate. Live authenticated FORMA and FatSecret read-only integration, no demo, compact coach. Existing production app unchanged. Test signing key does not upgrade earlier builds. No unattended widget refresh, live AI or food item detail yet. Device validation pending.
