@@ -13,7 +13,7 @@ mkdir "$work/gen" "$work/classes" "$work/dex"
 sdk="$ANDROID_BUILD_TOOLS"
 "$sdk/aapt2" compile --dir native/res -o "$work/res.zip"
 "$sdk/aapt2" link -I "$ANDROID_JAR" --manifest native/AndroidManifest.xml \
-  -A web --java "$work/gen" -o "$work/unsigned.apk" "$work/res.zip"
+  --custom-package ru.forma.recompot -A web --java "$work/gen" -o "$work/unsigned.apk" "$work/res.zip"
 mapfile -d '' sources < <(find native/src "$work/gen" -name '*.java' -print0)
 if [[ -n "${RECOMPOT_ECJ:-}" ]]; then
   java -jar "$RECOMPOT_ECJ" -nowarn -proc:none -source 8 -target 8 -bootclasspath "$ANDROID_JAR:$(dirname "$ANDROID_JAR")/core-for-system-modules.jar" \
