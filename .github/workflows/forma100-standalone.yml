@@ -2,6 +2,8 @@ name: FORMA 100% isolated Android build
 on:
   push:
     branches: [forma100/release-0.4]
+  pull_request:
+    branches: [forma100/build-base-0.4]
   workflow_dispatch:
 permissions:
   contents: read
