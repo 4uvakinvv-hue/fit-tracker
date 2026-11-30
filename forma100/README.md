@@ -1,0 +1,2 @@
+# FORMA 100% 0.7 — autonomous daily test
+Server daily reports and persistent virtual group, midnight ChatGPT scheduled commentary with rule-based fallback, Android background JobScheduler refresh. No production app changes; no personal values in source. First actual night and device background test pending. FatSecret totals only; local manual check-ins, live AI chat and Telegram not connected. No paid API. Keep source and CI separate from main.
