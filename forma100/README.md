@@ -1,2 +1,2 @@
-# FORMA 100% 0.6 standalone test
-One-time immutable initial weight retrieved from a dedicated RLS-protected owner-only baseline table; no personal values in source. Daily FatSecret data remains separate. Live authenticated FORMA and FatSecret read-only integration, no demo, compact coach. Existing production app unchanged. Test signing key does not upgrade earlier builds. No unattended widget refresh, live AI or food item detail yet. Device validation pending.
+# FORMA 100% 0.7 — autonomous daily test
+Server daily reports and persistent virtual group, midnight ChatGPT scheduled commentary with rule-based fallback, Android background JobScheduler refresh. No production app changes; no personal values in source. First actual night and device background test pending. FatSecret totals only; local manual check-ins, live AI chat and Telegram not connected. No paid API. Keep source and CI separate from main.
