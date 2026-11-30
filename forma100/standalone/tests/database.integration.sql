@@ -59,8 +59,15 @@ declare
   owner_id constant uuid := '40000000-0000-4000-8000-000000000001';
   comments jsonb := (select jsonb_agg(jsonb_build_object('id',i,'coach','Проверка '||i) order by i) from generate_series(0,8) i);
 begin
-  if not private.forma100_publish_night(owner_id,current_date-1,'Синтетический комментарий',comments) then raise exception 'night publish failed'; end if;
-  if private.forma100_publish_night(owner_id,current_date-1,'Дубль',comments) then raise exception 'duplicate night publish'; end if;
+  if not private.forma100_publish_night(owner_id,current_date-1,'stale','Синтетический комментарий',comments) then raise exception 'night publish failed'; end if;
+  if private.forma100_publish_night(owner_id,current_date-1,'stale','Дубль',comments) then raise exception 'duplicate night publish'; end if;
+  if private.forma100_night_context(owner_id) is not null then raise exception 'unnecessary retry'; end if;
+  update public.forma100_daily_reports set input_status='available' where user_id=owner_id and report_day=current_date-1;
+  if private.forma100_night_context(owner_id) is null then raise exception 'late snapshot unavailable'; end if;
+  if private.forma100_publish_night(owner_id,current_date-1,'stale','Устаревший разбор',comments) then raise exception 'stale snapshot accepted'; end if;
+  if not private.forma100_publish_night(owner_id,current_date-1,'available','Синтетический комментарий после синхронизации',comments)
+    then raise exception 'late snapshot not published'; end if;
+  if private.forma100_publish_night(owner_id,current_date-1,'available','Дубль',comments) then raise exception 'duplicate late publish'; end if;
   if private.forma100_export_stories(owner_id)->0->'cast'->0->>'coach'<>'Проверка 0' then raise exception 'export lost fictional narration'; end if;
   if (private.forma100_export_stories(owner_id)->0)::text like '%Синтетический комментарий%' then raise exception 'export contains real-user commentary'; end if;
 end $test$;
