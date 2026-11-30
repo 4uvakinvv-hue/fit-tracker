@@ -19,7 +19,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: android-actions/setup-android@v3
       - name: Verify isolated source and unpack
         run: |
           echo '6e75c30e158b8cac81959644c9fef814e16193770f544b53ccc5ebf3c22a0b41  forma100/FORMA-100-0.4-build-input.zip' | sha256sum -c -
@@ -27,7 +26,13 @@ jobs:
           unzip -q forma100/FORMA-100-0.4-build-input.zip -d "$RUNNER_TEMP/forma100"
       - name: Test
         run: cd "$RUNNER_TEMP/forma100" && node --test tests/core.test.cjs tests/adapters.test.mjs
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Use preinstalled Android SDK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
       - name: Build and verify standalone test APK
         run: |
           set -euo pipefail
