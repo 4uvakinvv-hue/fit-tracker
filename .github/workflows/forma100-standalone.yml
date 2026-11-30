@@ -1,0 +1,46 @@
+name: FORMA 100% isolated Android build
+on:
+  push:
+    branches: [forma100/release-0.4]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: android-actions/setup-android@v3
+      - name: Verify isolated source and unpack
+        run: |
+          echo '6e75c30e158b8cac81959644c9fef814e16193770f544b53ccc5ebf3c22a0b41  forma100/FORMA-100-0.4-build-input.zip' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/forma100"
+          unzip -q forma100/FORMA-100-0.4-build-input.zip -d "$RUNNER_TEMP/forma100"
+      - name: Test
+        run: cd "$RUNNER_TEMP/forma100" && node --test tests/core.test.cjs tests/adapters.test.mjs
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and verify standalone test APK
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/forma100"
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          export RECOMPOT_KEYSTORE="$RUNNER_TEMP/forma100-test.jks"
+          export RECOMPOT_KEY_PASSWORD="$(openssl rand -hex 24)"
+          export RECOMPOT_OUT="$RUNNER_TEMP/FORMA-100-0.4-test.apk"
+          keytool -genkeypair -keystore "$RECOMPOT_KEYSTORE" -storepass "$RECOMPOT_KEY_PASSWORD" -keypass "$RECOMPOT_KEY_PASSWORD" -alias forma100-test -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=FORMA 100 test build'
+          bash native/build.sh
+          "$ANDROID_BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RECOMPOT_OUT"
+          rm -f "$RECOMPOT_KEYSTORE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FORMA-100-0.4-test-apk
+          path: ${{ runner.temp }}/FORMA-100-0.4-test.apk
+          if-no-files-found: error

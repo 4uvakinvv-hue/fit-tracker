@@ -1,0 +1,2 @@
+# FORMA 100% 0.4 — isolated test build
+Reconstructed light widget, no changes to FORMA main or production data. Source archive SHA256 is checked in CI. APK uses fresh test key; it cannot upgrade an installed package signed with another key. No production integration or deployment. 19 local tests passed; Android build is pending CI verification. Do not merge this branch into main as an integration.
