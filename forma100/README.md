@@ -1,2 +1,2 @@
-# FORMA 100% 0.4 — isolated test build
-Reconstructed light widget, no changes to FORMA main or production data. Source archive SHA256 is checked in CI. APK uses fresh test key; it cannot upgrade an installed package signed with another key. No production integration or deployment. 19 local tests passed; Android build is pending CI verification. Do not merge this branch into main as an integration.
+# FORMA 100% 0.5 standalone test
+Live authenticated FORMA and FatSecret read-only integration, no demo, compact coach. Existing production unchanged. Tests and APK signing in CI; device login not yet tested. Ephemeral test signing key does not upgrade 0.4. No personal data in source. No unattended widget refresh, live AI or food item detail yet.
