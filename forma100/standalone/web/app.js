@@ -226,7 +226,10 @@ function screenDay(today,goal,closed) {
 function screenGroup(today,goal,closed) {
   const date = closed?.date ?? C.shift(state.start,-1);
   const group = state.accountId ? (closed?.group??C.participantFeed(state,C.shift(state.start,-1))) : C.participantFeed(state,date);
-  return heading("Новости группы",closed ? short(date) : labelDay(goal))+(closed ? "" : '<p class="muted">В группе девять вымышленных персонажей. Их истории развиваются на протяжении программы.</p>')+
+  const introduction=localStorage.getItem("forma100.group.intro") === (state.accountId??"manual") ? "" :
+    card("Знакомство с группой",'<p>В группе девять вымышленных персонажей. Их истории развиваются на протяжении программы.</p>'+
+      button("Понятно","groupIntroSeen"));
+  return heading("Новости группы",closed ? short(date) : labelDay(goal))+introduction+
     '<div class="group-grid">'+group.map(memberTile).join("")+'</div>';
 }
 function screenMember(today,closed,id) {
@@ -374,6 +377,11 @@ document.addEventListener("click",event=>{
   if (action.startsWith("go:")) { go(action.slice(3)); return; }
   if (action === "toggleMacros") { state.macroUnit = state.macroUnit === "grams" ? "percent" : "grams"; render(); return; }
   if (action === "syncLive") { requestLive(); return; }
+  if (action === "groupIntroSeen") {
+    localStorage.setItem("forma100.group.intro",state.accountId??"manual");
+    render();
+    return;
+  }
   if (action === "mealDetails" && !mealLoading && live?.connected) {
     mealLoading=true;
     const date=selectedDate??now();
@@ -394,7 +402,7 @@ app.addEventListener("submit",event=>{
   const optionalNumber = id => data.get(id)==="" ? null : Number(data.get(id));
   const tri = id => data.get(id)==="" ? null : data.get(id)==="yes";
   try {
-    switch(f.id) {
+    switch(f.getAttribute("id")) {
       case "live-login": { const email=String(data.get("email")||"").trim(); const password=String(data.get("password")||""); if(!window.AndroidBoard) throw new Error("Подключение доступно в Android"); syncing=true; window.AndroidBoard.loginLive(email,password); f.reset(); render(); return; }
       case "profile-form": {
         const name = data.get("name").trim();
@@ -525,7 +533,7 @@ let lastRequest=0;
 function requestLive(){if(!window.AndroidBoard||syncing)return;syncing=true;lastRequest=Date.now();window.AndroidBoard.refreshLive();}
 window.receiveLive = data => {
  syncing=false;
- if(data.loggedOut){state=null;live=null;legacy=null;localStorage.removeItem(legacyKey);draft="";draftId=null;mealResult=null;localStorage.removeItem(key);localStorage.removeItem(manualKey);syncNotice="Вы вышли";render();return;}
+ if(data.loggedOut){state=null;live=null;legacy=null;localStorage.removeItem("forma100.group.intro");localStorage.removeItem(legacyKey);draft="";draftId=null;mealResult=null;localStorage.removeItem(key);localStorage.removeItem(manualKey);syncNotice="Вы вышли";render();return;}
  if(data.error){syncNotice=data.error; if(live)live={...live,steps:[],sessions:[],reportsUnavailable:true};if(state){clearImported(state);C.invalidate(state);}render();return;}
  if(data.connected){if(state?.accountId && state.accountId!==data.userId){state=null;legacy=null;localStorage.removeItem(legacyKey);localStorage.removeItem(key);localStorage.removeItem(manualKey);}
    if(!state&&data.baseline?.measured_on&&C.validDate(data.baseline.measured_on)) {state=C.create(data.name||"Участник",data.baseline.measured_on,"Europe/Moscow");state.accountId=data.userId;state.mode="live";}
