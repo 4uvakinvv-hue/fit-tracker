@@ -3,7 +3,7 @@
 ## Дизайн Forma — решение владельца от 24.11.2026
 
 - Базовый интерфейс — оформление из коммита `1b10d3e`, предшествующего светлому FORMA Design v1.0. См. актуальное решение в §13 документа `docs/FORMA_PRODUCT_RULES.md`.
-- Светлый FORMA Design v1.0 и его правила сохранены в ветке `backup/forma-mint-2026-11-24`. Его референсы относятся к архивной версии.
+- Светлый FORMA Design v1.0 и его правила зафиксированы в коммите `5c96a9bb049240d5f360d46132616170152dcbed`. Его референсы относятся к архивной версии.
 - Сохраняйте действующую логику тренировок и данные пользователей при изменениях оформления.
 
 - Start each task from the current GitHub `main` branch. Fetch the latest head before editing or publishing; do not publish a stale whole-file copy of `src/App.jsx` or `src/styles.css`.
