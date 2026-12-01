@@ -29,3 +29,8 @@
 .gym-technique dd{margin:2px 0 8px}
 .gym-save-bar{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom));z-index:2;padding:6px 0 max(6px,env(safe-area-inset-bottom));background:var(--season-panel-strong)}
 .gym-screen .gym-save-bar .gym-save-primary{width:100%;min-height:52px;margin:0;font-size:16px;justify-content:center}
+
+.coach-plan-actions { display:grid; gap:6px; margin-block:8px; }
+.coach-plan-actions button { min-height:40px; padding:6px 12px; }
+.coach-plan-actions small { display:block; font-size:11px; }
+.coach-exercise-card>.coach-comment-button { display:block; margin:6px 0 0 auto; }

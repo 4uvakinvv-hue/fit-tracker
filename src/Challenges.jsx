@@ -10,7 +10,7 @@ const statusLabels={active:'В процессе',complete:'Пройден',faile
 const attemptFields='id,challenge,mode,start_on,stopped_on,days,revision,created_at';
 const programTitle='FORMA 100%';
 
-export default function Challenges({userId,today,sessions,steps,program,onOpenProgram,onBack,photos}){
+export default function Challenges({userId,today,sessions,steps,program,onOpenProgram,onBack}){
  const [attempts,setAttempts]=useState(null);
  const [tab,setTab]=useState('catalog');
  const [selected,setSelected]=useState(null);
@@ -43,6 +43,8 @@ export default function Challenges({userId,today,sessions,steps,program,onOpenPr
  const programDay=baseline?forma100Day(baseline.measured_on,today):null;
  const detail=views.find(view=>view.attempt.id===selected);
  const catalogEntry=challengeCatalog.find(item=>item.id===selected);
+ const programActive=!!baseline&&programDay<=forma100Days;
+ const activeAttempts=new Map(views.filter(view=>view.progress.status==='active').map(view=>[view.challenge.id,view.attempt.id]));
 
  async function mutate(operation){
   if(request.current)return;
@@ -80,7 +82,7 @@ export default function Challenges({userId,today,sessions,steps,program,onOpenPr
  function showTab(next){setSelected(null);setTab(next);setError('');}
  const openProgram=()=>{setSelected(null);onOpenProgram();};
 
- return <main className="sub-screen challenges-screen">
+ return <main key={selected??tab} className="sub-screen challenges-screen">
   <header className="screen-back-row"><button type="button" className="back-button" aria-label="Назад" onClick={()=>selected?setSelected(null):onBack()}>‹</button><h1>{detail?.challenge.title??catalogEntry?.title??(selected?'FORMA 100%':'Челленджи')}</h1></header>
   {error&&<p role="alert">{error}</p>}
   {detail?<AttemptDetails key={detail.attempt.id} {...detail} today={today} pending={pending} onUpdate={change}/>
@@ -97,32 +99,30 @@ export default function Challenges({userId,today,sessions,steps,program,onOpenPr
      {[['active','Активные'],['catalog','Каталог'],['history','История']].map(([id,label])=><button type="button" className="secondary-dark" key={id} aria-pressed={tab===id} onClick={()=>showTab(id)}>{label}</button>)}
     </div>
     {tab==='catalog'?<>
-     <button type="button" className="glass-card challenge-card challenge-tile" onClick={()=>setSelected('forma100')}>
-      <strong>{programTitle}</strong><span>Питание и вес с AI-куратором</span>
-      <small>{baseline?'Открыть программу':'98 дней'}</small>
-     </button>
-     {challengeCatalog.map(challenge=><button type="button" key={challenge.id} className="glass-card challenge-card challenge-tile" onClick={()=>setSelected(challenge.id)}>
-      {photos[challenge.id]&&<img src={photos[challenge.id]} alt="" loading="lazy"/>}
-      <strong>{challenge.title}</strong><span>{numbers.format(challenge.target)} {challenge.unit} · {challenge.duration} дней</span>
-     </button>)}
+     <ChallengeListItem title={programTitle} active={programActive} onClick={()=>setSelected('forma100')}/>
+     {challengeCatalog.map(challenge=><ChallengeListItem key={challenge.id} title={challenge.title}
+      active={activeAttempts.has(challenge.id)} onClick={()=>setSelected(activeAttempts.get(challenge.id)??challenge.id)}/>)}
     </>:<>
-     {baseline&&((tab==='active'&&programDay<=forma100Days)||(tab==='history'&&programDay>forma100Days))&&
-      <button type="button" className="glass-card challenge-card challenge-tile" onClick={openProgram}>
-       <strong>{programTitle}</strong><span>{programDay<=forma100Days?'День '+programDay+' из '+forma100Days:'История программы'}</span>
-      </button>}
-     {views.filter(view=>tab==='active'?view.progress.status==='active':view.progress.status!=='active').map(view=><button type="button" key={view.attempt.id} className="glass-card challenge-card challenge-tile" onClick={()=>setSelected(view.attempt.id)}>
-      <strong>{view.challenge.title}</strong>
-      <span>{statusLabels[view.progress.status]} · {fmtDate(view.attempt.start_on)}</span>
-      <progress value={view.progress.percent} max="100" aria-label="Прогресс"/>
-      <small>{numbers.format(view.progress.total)} из {numbers.format(view.challenge.target)} {view.challenge.unit}</small>
-     </button>)}
-     {attempts&&!(baseline&&((tab==='active'&&programDay<=forma100Days)||(tab==='history'&&programDay>forma100Days)))&&
+     {baseline&&(tab==='active'?programActive:!programActive)&&
+      <ChallengeListItem title={programTitle} active={programActive} onClick={openProgram}/>}
+     {views.filter(view=>tab==='active'?view.progress.status==='active':view.progress.status!=='active').map(view=>
+      <ChallengeListItem key={view.attempt.id} title={view.challenge.title} active={view.progress.status==='active'}
+       date={tab==='history'?fmtDate(view.attempt.start_on):null} onClick={()=>setSelected(view.attempt.id)}/>)}
+     {attempts&&!(baseline&&(tab==='active'?programActive:!programActive))&&
       !views.some(view=>tab==='active'?(view.progress.status==='active'):(view.progress.status!=='active'))&&
       <p className="soft-text">{tab==='active'?'Выбери челлендж в каталоге.':'Здесь появятся завершённые попытки.'}</p>}
     </>}
     {attempts===null&&!error&&<p role="status">Загружаем челленджи…</p>}
    </>}
  </main>;
+}
+
+function ChallengeListItem({title,active,date,onClick}){
+ return <button type="button" className="glass-card challenge-list-item" onClick={onClick}>
+  <strong>{title}</strong>
+  {active&&<small>✓ Участвую</small>}
+  {date&&<small>{date}</small>}
+ </button>;
 }
 
 function ChallengeJoin({challenge,pending,join}){

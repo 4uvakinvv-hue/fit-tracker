@@ -9,6 +9,7 @@ import {GROUPS,todayMoscow,setManualGroup} from './gym-drafts.js';
 import {monthlyTemplates,repeatTemplate} from './gym-monthly.js';
 import TrainerWorkout from './TrainerWorkout.jsx';
 import ProfileName from './ProfileName.jsx';
+import {ProfileAvatar,ProfileAvatarEditor} from './ProfileAvatar.jsx';
 import {rowVolume} from './coach-volume.js';
 import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, mergeStepRows, nextHourly55 } from './steps-sync.js';
 import { App as NativeApp } from '@capacitor/app';
@@ -62,6 +63,8 @@ const ACTIVITIES = [
 const STAT_PHOTOS = { workout:workoutPhoto,
   combat:combatPhoto, crossfit:crossfitPhoto, bike:outdoorPhoto, hike:hikePhoto,
   steps:stepsPhoto, run:seriesPhoto, moto:motoPhoto, flaneuring:stepsPhoto };
+
+const HOME_ACTIVITY_PHOTOS = {gym:gymPhoto,outdoor:outdoorPhoto,workout:workoutPhoto,combat:combatPhoto,crossfit:crossfitPhoto};
 
 // Pixel-exact crops of the owner's final approved 25.11.2026 activity-picker mockup.
 // These assets include approved typography; never overlay duplicate glyphs or labels.
@@ -553,7 +556,7 @@ function hookahBonusState(events=[],todayKey=localDateKey()){
   return {eligible:weekCount<=2&&!used,used,weekCount};
 }
 
-function pointEvents(sessions,dailySteps=[],hookahEvents=[],expeditionDays=[]){
+function pointEvents(sessions,dailySteps=[],expeditionDays=[]){
   const season=seasonMeta(),byDate=new Map();
   function day(date){if(!byDate.has(date))byDate.set(date,{date,gpsBonus:0,createdAt:''});return byDate.get(date);}
   sessions.filter(s=>isRatingSession(s)&&s.date>=season.start&&s.date<=season.end).forEach(s=>{const d=day(s.date);d.gpsBonus=Math.max(d.gpsBonus,gpsBonusForSession(s));d.createdAt=String(s.created_at||d.createdAt||'');});
@@ -585,8 +588,6 @@ function pointEvents(sessions,dailySteps=[],hookahEvents=[],expeditionDays=[]){
   }
   const anchor=recoveryDate||penaltyAnchor;
   if(anchor){const penalty=Math.max(daysBetween(anchor,localDateKey())-3,0),applied=Math.min(sportBalance,penalty);if(applied>0)events.push({id:'inactivity-'+localDateKey(),date:localDateKey(),delta:-applied,reasons:'Нет активности более трёх дней: −1 за день'});}
-  hookahEvents.filter(h=>!h.isBonus&&h.event_date>=season.start&&h.event_date<=season.end).forEach(h=>events.push({id:'hookah-'+h.id,date:h.event_date,createdAt:h.smoked_at||'',delta:-2,reasons:'Вредная привычка'}));
-  hookahEvents.filter(h=>h.isBonus&&h.event_date>=season.start&&h.event_date<=season.end).forEach(h=>events.push({id:'hookah-bonus-'+h.id,date:h.event_date,createdAt:h.smoked_at||'',delta:0,reasons:'Бонусный кальян · 0 баллов'}));
   return events.sort((a,b)=>a.date.localeCompare(b.date)||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
 }
 function scoreHint(sessions,dailySteps=[],expeditionDays=[]){
@@ -916,11 +917,7 @@ export default function App(){
   const [expeditionDays,setExpeditionDays]=useState([]);
   const [isBoss,setIsBoss]=useState(false);
   const [trainerOpen,setTrainerOpen]=useState(false);
-  const [hookahEvents,setHookahEvents]=useState([]);
   const [adminNotifications,setAdminNotifications]=useState([]);
-  const [hookahStartedOn,setHookahStartedOn]=useState(localDateKey());
-  const [hookahProgramStartedOn,setHookahProgramStartedOn]=useState('2026-10-12');
-  const [undoHookahId,setUndoHookahId]=useState(null);
   const [saveNotice,setSaveNotice]=useState('');
   const [stepsStatus,setStepsStatus]=useState('loading');
   const [stepsSyncing,setStepsSyncing]=useState(false);
@@ -1106,7 +1103,7 @@ export default function App(){
     }else{
       setLoading(false);setProfile(null);setMembers([]);setPreviousTop5([]);
       setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);
-      setIsBoss(false);setHookahEvents([]);setAdminNotifications([]);setUndoHookahId(null);
+      setIsBoss(false);setAdminNotifications([]);
       setStepsStatus('loading');setStepsDiagnostics(null);
     }
     return ()=>{active=false;};
@@ -1343,15 +1340,14 @@ export default function App(){
         supabase.from('gym_templates').select('*').eq('user_id',userId),
         supabase.from('daily_steps').select('date,steps').eq('user_id',userId).gte('date',localDateKey(addYears(new Date(),-1))).order('date',{ascending:true}),
         supabase.from('expedition_days').select('event_date,distance,point_count,verified').eq('user_id',userId).gte('event_date',localDateKey(addYears(new Date(),-1))).order('event_date',{ascending:true}),
-        supabase.from('boss_users').select('user_id,hookah_started_on,hookah_program_started_on').eq('user_id',userId).maybeSingle(),
-        supabase.from('hookah_events').select('id,event_date,smoked_at,is_bonus').eq('user_id',userId).order('smoked_at',{ascending:true}),
+        supabase.from('boss_users').select('user_id').eq('user_id',userId).maybeSingle(),
         supabase.from('admin_notifications').select('id,type,title,member_name,member_email,created_at,read_at').eq('recipient_user_id',userId).order('created_at',{ascending:false}).limit(200),
         supabase.from('forma_profile_avatars').select('user_id,avatar_path'),
         supabase.rpc('forma_member_latest_activity'),
       ]);
 
       const timeout=new Promise((_,reject)=>setTimeout(()=>reject(new Error('timeout')),9000));
-      const [profileRes,leaderRes,previousRes,sessionsRes,plansRes,templatesRes,stepsRes,expeditionRes,bossRes,hookahRes,notificationsRes,avatarsRes,memberLatestRes]=await Promise.race([queries,timeout]);
+      const [profileRes,leaderRes,previousRes,sessionsRes,plansRes,templatesRes,stepsRes,expeditionRes,bossRes,notificationsRes,avatarsRes,memberLatestRes]=await Promise.race([queries,timeout]);
       progress.onProgress?.(68,'Собираем тренировки и статистику');
 
       if(profileRes.error)throw profileRes.error;
@@ -1392,9 +1388,6 @@ export default function App(){
       setExpeditionDays((expeditionRes.data||[]).map(x=>({...x,distance:Number(x.distance)||0,pointCount:Number(x.point_count)||0})));
       const boss=!!bossRes.data;
       setIsBoss(boss);
-      setHookahStartedOn(bossRes.data?.hookah_started_on||localDateKey());
-      setHookahProgramStartedOn(bossRes.data?.hookah_program_started_on||'2026-10-12');
-      setHookahEvents(boss?(hookahRes.data||[]).map(h=>({...h,isBonus:h.is_bonus===true})):[]);
       setAdminNotifications(boss?(notificationsRes.data||[]):[]);
       progress.onProgress?.(78,'Подготавливаем главный экран');
       return true;
@@ -1676,37 +1669,6 @@ export default function App(){
     requestTemplateChange({custom:repeatTemplate(session)},true);
   }
 
-  async function addHookah(){
-    if(!isBoss||!authSession?.user)return;
-    const today=localDateKey();
-    const {data,error}=await supabase.from('hookah_events').insert({
-      user_id:authSession.user.id,
-      event_date:today,
-      is_bonus:false,
-    }).select('id,event_date,smoked_at,is_bonus').single();
-    if(error)throw error;
-    setUndoHookahId(data.id);
-    setTimeout(()=>setUndoHookahId(cur=>cur===data.id?null:cur),15000);
-    await loadData(true);
-  }
-
-  async function addBonusHookah(){
-    if(!isBoss||!authSession?.user)return;
-    ensureAudioContext();
-    const {data,error}=await supabase.rpc('claim_hookah_bonus');
-    if(error)throw error;
-    if(data?.length)playBonusHookahEffect();
-    await loadData(true);
-  }
-
-  async function undoHookah(){
-    if(!isBoss||!undoHookahId)return;
-    const {error}=await supabase.from('hookah_events').delete().eq('id',undoHookahId).eq('user_id',authSession.user.id);
-    if(error)throw error;
-    setUndoHookahId(null);
-    await loadData(true);
-  }
-
   async function markNotificationsRead(){
     if(!isBoss||!authSession?.user)return;
     const unread=adminNotifications.filter(n=>!n.read_at).map(n=>n.id);
@@ -1729,12 +1691,12 @@ export default function App(){
   if(loadError)return <main className="onboarding dark-screen"><Brand/><h1>Связь с базой</h1><p className="soft-text">{loadError}</p><div className="glass-card onboarding-form"><button className="gradient-button" onClick={loadData}>Повторить</button></div></main>;
 
   return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}`}>
-    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} hookahEvents={hookahEvents} hookahProgramStartedOn={hookahProgramStartedOn} canUndoHookah={!!undoHookahId} onHookah={addHookah} onBonusHookah={addBonusHookah} onUndoHookah={undoHookah} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
-      favoriteIds={favoriteIds} onOpenFavorite={openFavorite} onChallenges={()=>navigate('challenges')}
+    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+      favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges key={userId} userId={userId} today={programToday}
       sessions={numberedSessions} steps={dailySteps} program={program} onBack={()=>goBack('home')}
-      photos={{gym:gymPhoto,steps:stepsPhoto,bike:outdoorPhoto}} onOpenProgram={()=>navigate('forma100')}/>}
+      onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='forma100'&&program.baseline&&<Forma100 key={userId} userId={userId} baseline={program.baseline}
       name={profile?.name} today={programToday} onBack={()=>goBack('challenges')}/>}
     {screen==='forma100'&&!program.baseline&&<main className="sub-screen"><ScreenBack onBack={()=>goBack('challenges')}/>
@@ -1743,7 +1705,7 @@ export default function App(){
     {screen==='history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession}/>}
     {screen.startsWith('history-')&&screen!=='steps-history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession} filterType={screen.slice(8)}/>}
     {screen==='steps-history'&&<StepsHistoryV17 dailySteps={dailySteps} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
-    {screen==='stats'&&<StatisticsV17 sessions={numberedSessions} dailySteps={dailySteps} isBoss={isBoss} hookahEvents={hookahEvents} hookahStartedOn={hookahStartedOn} hookahProgramStartedOn={hookahProgramStartedOn} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
+    {screen==='stats'&&<StatisticsV17 sessions={numberedSessions} dailySteps={dailySteps} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
     {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>}
     {screen==='feed'&&<FeedScreen profile={profile}/>}
     {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType} favoriteIds={favoriteIds} onFavorite={toggleFavorite}/>}
@@ -1784,19 +1746,13 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,onTrainer,onMarkNotificationsRead,hookahEvents,hookahProgramStartedOn,canUndoHookah,onHookah,onBonusHookah,onUndoHookah,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,onChallenges,programDay,onOpenProgram}){
+function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
-  const events=pointEvents(sessions,dailySteps,hookahEvents,expeditionDays).slice(-10).reverse();
+  const [calendarOpen,setCalendarOpen]=useState(false);
+  const events=pointEvents(sessions,dailySteps,expeditionDays).slice(-10).reverse();
   const unreadNotifications=(adminNotifications||[]).filter(n=>!n.read_at).length;
   const todayKey=localDateKey();
-  const todayPlan=hookahDayPlan(todayKey,hookahProgramStartedOn);
-  const todayHookahs=hookahCountForDate(hookahEvents,todayKey);
-  const sevenStart=localDateKey(addDays(new Date(),-6));
-  const sevenHookahs=ordinaryHookahEvents(hookahEvents).filter(h=>h.event_date>=sevenStart&&h.event_date<=todayKey).length;
-  const sevenSlots=Array.from({length:7},(_,i)=>hookahDayPlan(localDateKey(addDays(dateFromKey(sevenStart),i)),hookahProgramStartedOn).slots).reduce((a,b)=>a+b,0);
-  const todayMoney=hookahEarningForDay(hookahEvents,todayKey,hookahProgramStartedOn);
-  const bonusState=hookahBonusState(hookahEvents,todayKey);
   const season=seasonMeta();
   const seasonProgress=Math.max(0,Math.min(100,(season.day/season.total)*100));
   const streakInfo=streakState(sessions,dailySteps,expeditionDays);
@@ -1818,7 +1774,7 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
           </div>
         </div>
         <button type="button" className="home-profile-link" onClick={onOpenProfile} aria-label="Мой профиль и настройки">
-          <span className="home-profile-avatar" aria-hidden="true">{profile?.name?.trim()?.[0]?.toUpperCase()||'У'}</span>
+          <ProfileAvatar person={profile} className="home-profile-avatar"/>
           <span className="home-profile-copy"><small>Мой профиль</small><strong>{profile?.name||'Пользователь'}</strong></span>
           <span className="home-profile-arrow" aria-hidden="true">›</span>
         </button>
@@ -1843,19 +1799,16 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
           </div>
           <span className="season-progress-track"><i style={{width:`${seasonProgress}%`}}/></span>
         </button>
+        <button type="button" className="home-calendar-date" aria-label="Календарь" aria-expanded={calendarOpen}
+          aria-controls={calendarOpen?'home-calendar':undefined} onClick={()=>setCalendarOpen(open=>!open)}>
+          {formatDate(selectedDateKey,{day:'numeric',month:'long'})} <span aria-hidden="true">{calendarOpen?'⌃':'⌄'}</span>
+        </button>
         <small>{scoreHint(sessions,dailySteps,expeditionDays)}</small>
       </div>
     </header>
 
 
     <div className="home-quick-row">
-      {isBoss&&<section className="hookah-quick-card">
-        <div className="hookah-money"><small>Сегодня можно заработать</small><strong>{todayMoney.toLocaleString('ru-RU')} ₽</strong><em>{todayPlan.label} · доступно {todayPlan.slots}</em></div>
-        <div className="hookah-seven"><small>За 7 дней</small><strong>{sevenHookahs} из {sevenSlots}</strong></div>
-        {bonusState.eligible&&<button className="hookah-bonus-button" onClick={onBonusHookah}><strong>Бонусный кальян</strong><small>Заработан за неделю · 0 ₽ · 0 баллов</small></button>}
-        <button className="hookah-button" onClick={onHookah}>Выкуренный кальян</button>
-        {canUndoHookah&&<button className="hookah-undo" onClick={onUndoHookah}>Отменить последнее</button>}
-      </section>}
       <button
         className={`today-steps-chip ${stepsStatus}`}
         onClick={['permission','error'].includes(stepsStatus)?onEnableSteps:onOpenSteps}
@@ -1878,21 +1831,20 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
       </button>
     </div>
 
-    <DateWheelV17 schedule={schedule} dailySteps={dailySteps} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey}/>
+    {calendarOpen&&<DateWheelV17 schedule={schedule} dailySteps={dailySteps} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey}/>}
     <StreakStrip streak={streak} state={streakInfo}/>
 
-    <div className="home-quick">
-      {favoriteIds.length>0&&<div className="home-favorite-grid" aria-label="Избранные активности">
-        {ACTIVITIES.filter(activity=>favoriteIds.includes(activity.id)).map(activity=>
-          <button type="button" key={activity.id} aria-label={activity.label} onClick={()=>onOpenFavorite(activity.id)}>
-            <img src={APPROVED_PICKER_CARDS[activity.id]} alt=""/>
-          </button>)}
-      </div>}
-      {programDay>0&&programDay<=forma100Days&&<button type="button" className="secondary-dark" onClick={onOpenProgram}>FORMA 100% · День {programDay} из {forma100Days}</button>}
-      <button type="button" className="secondary-dark" onClick={onChallenges}>Челленджи</button>
+    <div className="home-favorite-grid" aria-label="Быстрый доступ">
+      {ACTIVITIES.filter(activity=>favoriteIds.includes(activity.id)).map(activity=>
+        <button type="button" key={activity.id} onClick={()=>onOpenFavorite(activity.id)}>
+          <img src={HOME_ACTIVITY_PHOTOS[activity.id]} alt=""/>
+          <span>{activity.label}</span>
+        </button>)}
+      {programDay>0&&programDay<=forma100Days&&<button type="button" onClick={onOpenProgram}>
+        <span>FORMA 100% <small>День {programDay} из {forma100Days}</small></span>
+      </button>}
     </div>
     <button className="gradient-button workout-cta" onClick={onOpenWorkout}><span>＋</span>Добавить тренировку<b>›</b></button>
-    <p className="helper-text">Выбранная дата: {formatDate(selectedDateKey)}.</p>
     {saveNotice&&<div className="save-toast">✓ {saveNotice}</div>}
 
     {notificationsOpen&&<div className="modal-backdrop" onClick={()=>setNotificationsOpen(false)}>
@@ -2039,44 +1991,6 @@ function AdminUsersPanel(){
   </section>;
 }
 
-function ProfileAvatarEditor({profile,onChanged}){
- const [saving,setSaving]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
- const uid=profile?.id;
- async function upload(e){
-   const file=e.target.files?.[0];e.target.value='';
-   if(!file||!uid)return;
-   setError('');setSuccess('');
-   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8*1024*1024){setError('Выберите JPG, PNG или WebP до 8 МБ.');return;}
-   setSaving(true);
-   try{
-     const bitmap=await createImageBitmap(file);
-     const side=Math.min(bitmap.width,bitmap.height);
-     const canvas=document.createElement('canvas');canvas.width=320;canvas.height=320;
-     const ctx=canvas.getContext('2d');
-     if(!ctx)throw new Error('Браузер не поддерживает обработку изображений.');
-     ctx.drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,320,320);
-     bitmap.close?.();
-     const blob=await new Promise((resolve,reject)=>canvas.toBlob(x=>x?resolve(x):reject(new Error('Не удалось преобразовать фото.')),'image/webp',.82));
-     if(blob.size>2*1024*1024)throw new Error('Фотография превышает допустимый размер.');
-     const path=uid+'/avatar-'+crypto.randomUUID()+'.webp';
-     const storage=supabase.storage.from('forma-avatars');
-     const uploaded=await storage.upload(path,blob,{contentType:'image/webp',upsert:false});
-     if(uploaded.error)throw uploaded.error;
-     const {error:saveError}=await supabase.from('forma_profile_avatars').upsert({user_id:uid,avatar_path:path,updated_at:new Date().toISOString()});
-     if(saveError){await storage.remove([path]).catch(()=>{});throw saveError;}
-     const {data}=storage.getPublicUrl(path);
-     onChanged?.({avatar_path:path,avatar_url:data.publicUrl});
-     if(profile.avatar_path&&profile.avatar_path!==path)storage.remove([profile.avatar_path]).catch(()=>{});
-     setSuccess('Фото обновлено. Участники увидят его в рейтинге.');
-   }catch(err){setError(err.message||'Не удалось загрузить фото.');}
-   finally{setSaving(false);}
- }
- return <section className="forma-avatar-editor glass-card">
-   <span className="forma-avatar-display">{profile?.avatar_url?<img src={profile.avatar_url} alt="Фото профиля"/>:profile?.name?.trim()?.[0]?.toUpperCase()||'У'}</span>
-   <div><strong>Фотография профиля</strong><p>Круглая аватарка в профиле и рейтинге</p><label className="forma-avatar-upload">{saving?'Загружаем…':'Изменить фото'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={upload} disabled={saving} aria-label="Изменить фотографию профиля"/></label>
-   {error&&<small role="alert" className="error-line">{error}</small>}{success&&<small role="status" className="success-line">{success}</small>}</div>
- </section>;
-}
 function ProfileScreen({profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged}){
  const [weight,setWeight]=useState(profile?.body_weight_kg==null?'':String(profile.body_weight_kg));
  const [weightNotice,setWeightNotice]=useState(''),[password,setPassword]=useState(''),[passwordNotice,setPasswordNotice]=useState('');
@@ -2119,32 +2033,24 @@ function AboutScreen({onGuide}){
   }
 
   return <main className="tab-screen about-screen about-tab-screen">
-    <p className="eyebrow-dark">Форма</p>
     <h1>О приложении</h1>
-
-    <button className="secondary-button" onClick={onGuide}>Инструкция</button>
-    <section className="download-card glass-card">
-      <h2>Установить «Форму»</h2>
-      <p>Выберите своё устройство.</p>
-
-      <button className="platform-download android-download" onClick={openAndroid}>
-        <span className="platform-icon">A</span>
-        <span><strong>Android</strong><small>Скачать актуальный установочный APK</small></span>
-        <b>↓</b>
-      </button>
-
-      <button className="platform-download ios-download" onClick={openIos}>
-        <span className="platform-icon apple-mark">●</span>
-        <span><strong>iPhone / iOS</strong><small>Установить через Safari без App Store</small></span>
-        <b>›</b>
-      </button>
-
+    <section className="download-card glass-card compact-download" aria-label="Установка FORMA">
+      <div>
+        <button className="secondary-dark" onClick={openAndroid}>Скачать APK</button>
+        <button className="secondary-dark" onClick={openIos}>Установить на iPhone</button>
+      </div>
       {iosHelp&&<div className="ios-install-help">
         <strong>На iPhone:</strong>
         <span>откройте ссылку в Safari → «Поделиться» → «На экран Домой» → «Добавить».</span>
       </div>}
     </section>
 
+    <section className="about-concept-hero glass-card">
+      <h2>FORMA</h2>
+      <p>Стань человеком, которым обещал себе стать.</p>
+      <p>Записывай силовые и уличные тренировки, следи за шагами и прогрессом, участвуй в челленджах. В тренажёрке можно вести свою программу или выполнять план тренера.</p>
+      <button className="secondary-dark" onClick={onGuide}>Инструкция</button>
+    </section>
     <p className="about-version-label">Форма · версия {APP_VERSION}</p>
 
   </main>;
@@ -3164,7 +3070,7 @@ function Members({members,profile,previousTop5}){
     <div className="leaderboard-scroll" ref={leaderboardRef}>
       <div className="leaderboard">{members.map(m=><article key={m.id} className={`leader-row ${m.id===profile?.id?'me':''}`}>
         <span className="rank-place">{m.rank}</span>
-        <span className="member-avatar">{m.name?.trim()?.[0]?.toUpperCase()||'У'}</span>
+        <ProfileAvatar person={m} className="member-avatar"/>
         <div><strong>{m.name}{m.id===profile?.id?' · вы':''}</strong><small>{m.rank===1?'Лидер сезона':`Место №${m.rank}`}</small></div>
         <b>★ {m.points||0}</b>
       </article>)}</div>
@@ -3189,28 +3095,20 @@ function Members({members,profile,previousTop5}){
 
 
 function DateWheelV17({schedule,dailySteps,selectedDateKey,setSelectedDateKey}){
-  const [open,setOpen]=useState(false);
   const selectedDate=dateFromKey(selectedDateKey);
   const activeMonday=mondayOf(selectedDate);
   const weekStarts=[addDays(activeMonday,-7),activeMonday,addDays(activeMonday,7)];
   const todayKey=localDateKey();
   const weekdayShort=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
-  const weekday=new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(selectedDate);
 
   function chooseDate(key){
     setSelectedDateKey(key);
     navigator.vibrate?.(7);
   }
 
-  return <section className={'week-calendar-shell calendar-v17 '+(open?'calendar-open':'calendar-closed')}>
-    <div className="calendar-focus-v17">
-      <small>{selectedDateKey===todayKey?'Сегодня':'Выбранная дата'}</small>
-      <strong>{formatDate(selectedDateKey,{day:'numeric',month:'long'})}</strong>
-      <span>{weekday}</span>
-      {selectedDateKey!==todayKey&&<button type="button" onClick={()=>chooseDate(todayKey)}>Вернуться к сегодня</button>}
-    </div>
-    <button type="button" className="calendar-toggle-v17" onClick={()=>setOpen(v=>!v)} aria-expanded={open}><span>▣</span><strong>Календарь</strong><b>{open?'⌃':'›'}</b></button>
-    {open&&<div className="week-columns">
+  return <section id="home-calendar" className="week-calendar-shell calendar-v17 calendar-open" aria-label="Календарь тренировок">
+    {selectedDateKey!==todayKey&&<button type="button" className="secondary-dark" onClick={()=>chooseDate(todayKey)}>Вернуться к сегодня</button>}
+    <div className="week-columns">
       {weekStarts.map((weekStart,weekIndex)=>{
         const days=Array.from({length:7},(_,i)=>addDays(weekStart,i));
         const firstKey=localDateKey(days[0]);
@@ -3236,7 +3134,7 @@ function DateWheelV17({schedule,dailySteps,selectedDateKey,setSelectedDateKey}){
           })}</div>
         </article>;
       })}
-    </div>}
+    </div>
   </section>;
 }
 
@@ -3293,22 +3191,11 @@ function HookahHistoryFullscreen({hookahEvents,hookahStartedOn,hookahProgramStar
   </div>;
 }
 
-function StatisticsV17({sessions,dailySteps,isBoss,hookahEvents,hookahStartedOn,hookahProgramStartedOn,profile,memberCount,onOpenMembers,onOpenHistory,onOpenSteps}){
+function StatisticsV17({sessions,dailySteps,profile,memberCount,onOpenMembers,onOpenHistory,onOpenSteps}){
   const [range,setRange]=useState('30d');
   const [customStart,setCustomStart]=useState(localDateKey(addDays(new Date(),-30)));
   const [customEnd,setCustomEnd]=useState(localDateKey());
-  const [hookahOpen,setHookahOpen]=useState(false);
-  const [withdrawals,setWithdrawals]=useState([]);
-  const [withdrawing,setWithdrawing]=useState(false);
   const season=seasonMeta();
-
-  useEffect(()=>{
-    let active=true;
-    if(!isBoss||!profile?.id){setWithdrawals([]);return ()=>{active=false;};}
-    supabase.from('hookah_withdrawals').select('id,amount,withdrawn_at').eq('user_id',profile.id).order('withdrawn_at',{ascending:false})
-      .then(({data,error})=>{if(!active)return;if(error)console.warn('Forma withdrawals load failed',error);else setWithdrawals(data||[]);});
-    return ()=>{active=false;};
-  },[isBoss,profile?.id]);
 
   const today=new Date();
   let start,end=localDateKey(today);
@@ -3349,37 +3236,6 @@ function StatisticsV17({sessions,dailySteps,isBoss,hookahEvents,hookahStartedOn,
   const hikeDays=hikes.reduce((n,x)=>n+Math.max(Number(x.hikeDays)||1,1),0);
   const hikeDistance=hikes.reduce((n,x)=>n+(Number(x.distance||x.hikeDistance)||0),0);
 
-  const todayKey=localDateKey();
-  const trackedStart=start<hookahStartedOn?hookahStartedOn:start;
-  const trackedEnd=end>todayKey?todayKey:end;
-  const hookahInRange=isBoss?ordinaryHookahEvents(hookahEvents).filter(h=>h.event_date>=trackedStart&&h.event_date<=trackedEnd):[];
-  const hookahCount=hookahInRange.length;
-  const hookahDays=trackedEnd>=trackedStart?daysBetween(trackedStart,trackedEnd)+1:0;
-  let hookahSlots=0;
-  if(hookahDays>0){for(let i=0;i<Math.min(hookahDays,5000);i++)hookahSlots+=hookahDayPlan(localDateKey(addDays(dateFromKey(trackedStart),i)),hookahProgramStartedOn).slots;}
-  const hookahWeeklyAvg=hookahDays?hookahCount*7/hookahDays:0;
-  const earningForDay=key=>hookahEarningForDay(hookahEvents,key,hookahProgramStartedOn);
-
-  const yesterdayKey=localDateKey(addDays(dateFromKey(todayKey),-1));
-  let lifetimeEarned=0;
-  if(isBoss&&hookahStartedOn&&hookahStartedOn<=yesterdayKey){
-    const maxDays=Math.min(daysBetween(hookahStartedOn,yesterdayKey)+1,5000);
-    for(let i=0;i<maxDays;i++) lifetimeEarned+=earningForDay(localDateKey(addDays(dateFromKey(hookahStartedOn),i)));
-  }
-  const withdrawnTotal=withdrawals.reduce((sum,row)=>sum+Number(row.amount||0),0);
-  const available=Math.max(0,lifetimeEarned-withdrawnTotal);
-
-  async function withdraw(){
-    if(!isBoss||!profile?.id||available<=0||withdrawing)return;
-    ensureAudioContext();setWithdrawing(true);
-    try{
-      const {data,error}=await supabase.from('hookah_withdrawals').insert({user_id:profile.id,amount:available}).select('id,amount,withdrawn_at').single();
-      if(error)throw error;
-      setWithdrawals(cur=>[data,...cur]);playCoinEffect();
-    }catch(err){console.error('Forma withdrawal save failed',err);window.alert('Не получилось зафиксировать вывод. Попробуй ещё раз.');}
-    finally{setWithdrawing(false);}
-  }
-
   const ranges=[['prev-month','Прошедший месяц'],['30d','30 дней'],['6m','6 месяцев'],['1y','Год'],['custom','Свой диапазон']];
   const compact=[];
   if(bike>0)compact.push({key:'bike',type:'bike',accent:'amber',title:'Вело',value:bike.toLocaleString('ru-RU'),unit:'км',secondary:bikeSessions.length?'Среднее '+avgBike.toFixed(1)+' км / поездку':'',open:()=>onOpenHistory('bike')});
@@ -3403,9 +3259,8 @@ function StatisticsV17({sessions,dailySteps,isBoss,hookahEvents,hookahStartedOn,
       {gym>0&&<button type="button" className="gym-stat-card-v17 stat-wide photo-stat-card" onClick={()=>onOpenHistory('gym')}><img className="forma-card-image" src={gymPhoto} alt="" aria-hidden="true" loading="lazy" draggable="false"/><span><small>Тренажёрка</small><strong>{gym} тренировок</strong><em>Тоннаж {formatKg(tonnage)} кг · среднее {formatKg(avgTonnage)} кг / трен.</em></span><b>›</b></button>}
       {compact.map((card,index)=><V17StatCard key={card.key} {...card} onClick={card.open} wide={compact.length%2===1&&index===compact.length-1}/>)}
       {Number(profile?.seriesCount||0)>0&&<article className="series-stat-card-v110 photo-stat-card"><img className="forma-card-image" src={seriesPhoto} alt="" aria-hidden="true" loading="lazy" draggable="false"/><small>Серии сезона</small><strong>{profile.seriesCount}</strong><em>закрыто полностью</em></article>}
-      {!gym&&!compact.length&&!isBoss&&<div className="empty-state stat-empty-v17">В выбранном периоде пока нет активности.</div>}
+      {!gym&&!compact.length&&!(profile?.seriesCount>0)&&<div className="empty-state stat-empty-v17">В выбранном периоде пока нет активности.</div>}
     </div>
-    {hookahOpen&&<HookahHistoryFullscreen hookahEvents={hookahEvents} hookahStartedOn={hookahStartedOn} hookahProgramStartedOn={hookahProgramStartedOn} withdrawals={withdrawals} onClose={()=>setHookahOpen(false)}/>}
   </main>;
 }
 
@@ -3443,11 +3298,11 @@ function MembersV17({members,profile,previousTop5}){
     <p className="members-caption">Нажми на участника, чтобы увидеть его последние 10 начислений баллов.</p>
     <div className="leaderboard-scroll" ref={leaderboardRef}><div className="leaderboard">{members.map(m=><div className="leader-item-v17" key={m.id}>
       <button type="button" className={'leader-row '+(m.id===profile?.id?'me':'')} onClick={()=>toggle(m)}>
-        <span className="rank-place">{m.rank}</span><span className="member-avatar">{m.name?.trim()?.[0]?.toUpperCase()||'У'}</span><div><strong>{m.name}{m.id===profile?.id?' · вы':''}</strong><small>{m.rank===1?'Лидер сезона':'Место №'+m.rank}</small><em>Серий: {Number(m.series_count)||0}</em></div><b>★ {m.points||0}</b><i>{openId===m.id?'⌃':'⌄'}</i>
+        <span className="rank-place">{m.rank}</span><ProfileAvatar person={m} className="member-avatar"/><div><strong>{m.name}{m.id===profile?.id?' · вы':''}</strong><small>{m.rank===1?'Лидер сезона':'Место №'+m.rank}</small><em>Серий: {Number(m.series_count)||0}</em></div><b>★ {m.points||0}</b><i>{openId===m.id?'⌃':'⌄'}</i>
       </button>
       {openId===m.id&&<div className="member-events-v17">{loadingId===m.id?<small>Загружаю начисления…</small>:!(events[m.id]||[]).length?<small>Начислений в этом сезоне пока нет.</small>:(events[m.id]||[]).map((event,index)=><div key={event.event_date+'-'+index}><span><strong>{formatDate(event.event_date,{day:'numeric',month:'short'})}</strong><small>{event.reason}</small></span><b className={Number(event.delta)>=0?'plus':'minus'}>{Number(event.delta)>=0?'+':''}{event.delta}</b></div>)}</div>}
     </div>)}</div></div>
-    <section className={'previous-season previous-season-'+previousTheme}><header><small>Прошлый сезон</small><h2>Топ-5 · {season.previousName}</h2></header>{!previousVisible.length&&<div className="empty-state compact-empty">В прошлом сезоне пока нет данных.</div>}<div className="previous-season-list">{previousVisible.map(item=><div className={'previous-row '+(item.name===profile?.name?'me':'')} key={item.rank+'-'+item.name}><span>{item.rank}</span><span className="previous-avatar">{item.name?.trim()?.[0]?.toUpperCase()||'У'}</span><strong>{item.name}{item.name===profile?.name?' · вы':''}<em>Серий: {Number(item.series_count)||0}</em></strong><b>★ {item.points}</b></div>)}</div></section>
+    <section className={'previous-season previous-season-'+previousTheme}><header><small>Прошлый сезон</small><h2>Топ-5 · {season.previousName}</h2></header>{!previousVisible.length&&<div className="empty-state compact-empty">В прошлом сезоне пока нет данных.</div>}<div className="previous-season-list">{previousVisible.map(item=><div className={'previous-row '+(item.name===profile?.name?'me':'')} key={item.rank+'-'+item.name}><span>{item.rank}</span><ProfileAvatar person={members.find(member=>member.id===(item.user_id??item.id))??item} className="previous-avatar"/><strong>{item.name}{item.name===profile?.name?' · вы':''}<em>Серий: {Number(item.series_count)||0}</em></strong><b>★ {item.points}</b></div>)}</div></section>
     <p className="inactive-rule">Аккаунты не удаляются. Если 45 дней нет активного дня, спортивная часть рейтинга становится 0. 15 000+ шагов считаются активным днём. Персональные штрафы могут уменьшать итоговый балл ниже нуля.</p>
   </main>;
 }

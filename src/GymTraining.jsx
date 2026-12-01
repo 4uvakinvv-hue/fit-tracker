@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
 import ExercisePicker from './ExercisePicker.jsx';
+import GymResultFields,{GymApproachToggle} from './GymResultFields.jsx';
 import {exerciseTechnique} from './exercise-technique.js';
 import {supersetGroup,restCue} from './coach-presentation.js';
 import {supabase} from './supabase.js';
 import {bodyweightMode} from './coach-volume.js';
-import {GROUPS,normalizedRows,manualDraft,writeDraft,normalizeResults,validateResults,tonnage,todayMoscow,workoutBlocks,exerciseApproaches,setManualGroup} from './gym-drafts.js';
+import {GROUPS,normalizedRows,manualDraft,writeDraft,normalizeResults,validateResults,tonnage,todayMoscow,workoutBlocks,setManualGroup} from './gym-drafts.js';
 function selection(user){try{return JSON.parse(localStorage.getItem(`forma:gym-selection:${user}`))||{};}catch{return {};}}
 export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate,onApplySplit,onBack,onHistory,onSave,onTrainerRequest,onTrainerWorkout}){
  const [group,setGroup]=useState(()=>GROUPS.some(g=>g.id===selection(userId).group)?selection(userId).group:'chest');
@@ -85,7 +86,7 @@ export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate
   </div>
   <div className="gym-tabs">{GROUPS.map((g,index)=><button key={g.id} className={group===g.id?'active':''} aria-pressed={group===g.id} disabled={saving} onClick={()=>changeGroup(g.id)}>Тренировка {index+1}</button>)}</div>
   <div className="gym-view-summary">
-   <label className="gym-expanded-toggle">По подходам <input type="checkbox" role="switch" checked={expanded} onChange={event=>setExpanded(event.target.checked)}/></label>
+   <GymApproachToggle expanded={expanded} onChange={setExpanded} disabled={saving}/>
    <div className="gym-volume">Тоннаж · <strong>{total} кг</strong></div>
   </div>
   <ExerciseBlock title="Тренировка целиком" rows={visibleRows} group="all" kind="baseRows" onChange={update} extraNames={extraNames} expanded={expanded} onExpand={()=>setExpanded(true)}/>
@@ -101,41 +102,16 @@ function ExerciseBlock({title,rows,group,kind,onChange,extraNames,expanded,onExp
  return <section className="gym-exercise-list" aria-label={title}>
   <div className="exercise-rows">{rows.map((r,i)=>{const pair=supersetGroup(rows,i);
    const setField=(field,value)=>onChange(r.sourceKind||kind,r.sourceIndex??i,field,value);
-   const detail=r.exercise&&expanded;
-   const approaches=exerciseApproaches(r);
-   const replaceApproaches=next=>setField('approaches',next);
-   const weightLabel=bodyweightMode(r.exercise)==='assisted'?'помощь':bodyweightMode(r.exercise)==='bodyweight'?'отягощение':'вес';
    return <article className="exercise-row-wrap gym-exercise-card" key={`${r.sourceKind??kind}:${r.sourceIndex??i}`}>
     <div className="gym-exercise-heading">
      <ExercisePicker value={r.exercise} group={group} extra={extraNames} onChange={value=>setField('exercise',value)}/>
      {r.exercise&&<button type="button" className={`exercise-note-button ${r.comment?'has-note':''}`} aria-label="Комментарий" aria-expanded={openComment===i} onClick={()=>setOpenComment(openComment===i?null:i)}>▤</button>}
     </div>
     {r.exercise?<Technique key={r.exercise} exercise={r.exercise}/>:i===0&&<p className="gym-technique-empty">После выбора здесь появится «Техника выполнения».</p>}
-    {r.exercise&&(detail||Array.isArray(r.approaches)
-     ? detail?<span className="gym-set-count">{approaches.length} подх.</span>:<button type="button" className="gym-approaches-summary" onClick={onExpand}>{approaches.length} подх. · по подходам ›</button>
-     : <div className="gym-metrics">
-       <Metric field="sets" label="Подходы" ariaLabel={`${r.exercise}: подходы`} value={r.sets} onChange={setField}/>
-       <Metric field="reps" label="Повторы" ariaLabel={`${r.exercise}: повторения`} value={r.reps} onChange={setField}/>
-       <Metric field="weight" label={weightLabel==='вес'?'Вес, кг':weightLabel==='помощь'?'Помощь, кг':'Отягощение, кг'} ariaLabel={`${r.exercise}: ${weightLabel}`} value={r.weight} onChange={setField}/>
-      </div>)}
-   {detail&&<div className="gym-approaches">
-    {approaches.map((approach,index)=><div className="gym-approach" key={index}>
-     <span>№ {index+1}</span>
-     {[['reps','повт.'],['weight',weightLabel+' · кг']].map(([field,label])=><label key={field}>{label}<input inputMode="decimal" aria-label={`${r.exercise}: подход ${index+1}, ${label}`} value={approach[field]} onChange={event=>replaceApproaches(approaches.map((item,i)=>i===index?{...item,[field]:event.target.value}:item))}/></label>)}
-     <button type="button" aria-label={`Удалить подход ${index+1}`} onClick={()=>replaceApproaches(approaches.filter((_,i)=>i!==index))}>−</button>
-    </div>)}
-    <button type="button" className="secondary-dark" disabled={approaches.length>=50} onClick={()=>replaceApproaches([...approaches,{reps:'',weight:''}])}>Добавить подход</button>
-   </div>}
+    {r.exercise&&<GymResultFields row={r} expanded={expanded} onExpand={onExpand} onChange={setField}/>}
    {r.exercise&&bodyweightMode(r.exercise)!=='external'&&<label className="gym-bodyweight">Собственный вес, кг <input inputMode="decimal" value={r.bodyWeight??''} onChange={event=>setField('bodyWeight',event.target.value)}/></label>}
    {pair&&<small className="coach-superset-badge">Суперсет {pair.label} · {pair.position}/{pair.size}{pair.last?` · ${restCue(r)||'Отдых после пары'}`:' · Без отдыха → следующее упражнение'}</small>}{openComment===i&&<div className="exercise-comment-row"><input value={r.comment||''} onChange={e=>onChange(r.sourceKind||kind,r.sourceIndex??i,'comment',e.target.value)} placeholder="Комментарий к упражнению"/><button onClick={()=>setOpenComment(null)}>Готово</button></div>}</article>})}</div>
  </section>;
-}
-
-function Metric({field,label,ariaLabel,value,onChange}){
- return <label className="gym-metric">
-  <span>{label}</span>
-  <input aria-label={ariaLabel} inputMode={field==='sets'?'numeric':'decimal'} value={value??''} onChange={event=>onChange(field,event.target.value)} placeholder="—"/>
- </label>;
 }
 
 function Technique({exercise}){

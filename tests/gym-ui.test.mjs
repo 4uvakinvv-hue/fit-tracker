@@ -172,3 +172,61 @@ test('manual exercise technique opens in place without changing accessible resul
  await unmount();
 });
 test.after(async()=>{supabase.auth.stopAutoRefresh();supabase.auth.broadcastChannel?.close();await rm('.gym-test-build',{recursive:true,force:true});dom.window.close();});
+
+test('coach shows a newer assignment alongside an unfinished draft and bypasses a completed pointer',async()=>{
+ localStorage.clear();
+ const userId='pending-coach';
+ const oldPlan={id:'old',title:'Прежний план',exercises:[{exercise:'Тяга',sets:2,reps:'10–12',weight:25}]};
+ const latestPlan={id:'new',title:'Новый план',exercises:[{exercise:'Жим',sets:2,reps:'8–10',weight:40}]};
+ const pointer=`forma:coach-workout-current:${userId}`;
+ const oldKey=`forma:gym-draft:v1:${userId}:coach:plan:old`;
+ localStorage.setItem(pointer,JSON.stringify({key:oldKey,planId:'old'}));
+ localStorage.setItem(oldKey,JSON.stringify({version:1,prefillVersion:1,id:'old-draft',baseRows:[
+  {exercise:'Тяга',sets:'2',reps:'10',weight:'27'},
+ ],extraRows:[]}));
+ let oldCompleted=false;
+ let saved;
+ const original=globalThis.fetch;
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input));
+  if(url.pathname.includes('trainer-access'))return Response.json({active:true});
+  if(url.pathname.endsWith('coach_workout_plans'))return Response.json(url.searchParams.has('id')?oldPlan:latestPlan);
+  if(url.pathname.endsWith('sessions')){
+   return Response.json(url.searchParams.get('select')==='coach_plan_id'&&oldCompleted?[{coach_plan_id:'old'}]:[]);
+  }
+  return Response.json({});
+ };
+ async function mountCoach(){
+  root=createRoot(document.getElementById('root'));
+  await React.act(async()=>{
+   root.render(React.createElement(Coach,{userId,onClose(){},onSave:async payload=>{saved=payload;}}));
+   await new Promise(resolve=>setTimeout(resolve,100));
+  });
+ }
+ try{
+  await mountCoach();
+  assert.equal(document.querySelector('.coach-workout-heading h2').textContent,'Прежний план');
+  await click(button('Открыть новый план'));
+  await click(document.querySelector('input[role=switch]'));
+  await input(document.querySelector('input[aria-label="Жим: подход 1, повт."]'),'10');
+  await input(document.querySelector('input[aria-label="Жим: подход 1, вес · кг"]'),'42,5');
+  await click(button('Вернуться к черновику'));
+  assert.equal(document.querySelector('input[aria-label="Тяга: Вес, кг"]').value,'27');
+  await unmount();
+
+  oldCompleted=true;
+  await mountCoach();
+  assert.equal(document.querySelector('.coach-workout-heading h2').textContent,'Новый план');
+  assert.equal(localStorage.getItem(pointer),null);
+  assert.equal(document.querySelector('input[aria-label="Жим: подход 1, вес · кг"]').value,'42,5');
+  await click(button('Сохранить тренировку'));
+  assert.equal(saved.trainerPlanId,'new');
+  assert.equal(saved.baseRows[0].reps,'9');
+  assert.equal(saved.baseRows[0].weight,'');
+  assert.deepEqual(saved.baseRows[0].approaches,[{reps:'10',weight:'42.5'},{reps:'8',weight:'40'}]);
+  assert.ok(localStorage.getItem(oldKey));
+ }finally{
+  await unmount();
+  globalThis.fetch=original;
+ }
+});
