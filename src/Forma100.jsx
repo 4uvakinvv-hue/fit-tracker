@@ -94,6 +94,6 @@ export default function Forma100({userId,baseline,name,today,onBack}){
  const src=import.meta.env.BASE_URL+'forma100/index.html?'+new URLSearchParams({channel,origin:location.origin});
  return <main className="forma100-screen">
   <button type="button" className="back-button" aria-label="Назад" onClick={onBack}>‹</button>
-  <iframe ref={frame} title="FORMA 100% — Сегодня" src={src} sandbox="allow-scripts allow-modals" />
+  <iframe ref={frame} title="FORMA 100% — Сегодня" src={src} sandbox="allow-scripts allow-modals allow-forms" />
  </main>;
 }
