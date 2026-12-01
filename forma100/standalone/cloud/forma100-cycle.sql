@@ -38,6 +38,10 @@ with roster(id,name,habit,discipline,initial,goal,gender,age,profession,family,r
   select *,
     greatest(15,least(95,previous_strength+case when kept then 1 when act>0 then -2 else -1 end)) as strength,
     greatest(goal-1,previous_trend+(drift-6)*0.01-case when kept then 0.035 else 0 end) as trend,
+    case when kept and draw<discipline-20 then 'on_plan'
+         when kept then 'within_tolerance'
+         when draw<least(99,discipline+case when discipline>=75 then 19 else 12 end) then 'off_plan'
+         else 'mostly_skipped' end as adherence_status,
     case when act>0 and p_day=starts then 'start'
          when act>0 and p_day=ends then 'end'
          when act>0 then 'continue'
@@ -49,6 +53,13 @@ with roster(id,name,habit,discipline,initial,goal,gender,age,profession,family,r
   from day_result
 ), narrative as (
  select *,
+   case adherence_status
+     when 'on_plan' then 0
+     when 'within_tolerance' then (1+drift%10)*case when draw%2=0 then 1 else -1 end
+     when 'off_plan' then (11+drift)*case when draw%2=0 then 1 else -1 end
+   end as kcal_deviation_percent,
+   case when adherence_status='mostly_skipped' then array['diary','meals','mindful']
+        else array[]::text[] end as missed_agreements,
    case phase
      when 'start' then arc||': первый день. Задача — '||action||'.'
      when 'continue' then arc||': день '||(p_day-starts+1)||' из '||(ends-starts+1)||'. '||
@@ -72,8 +83,16 @@ select jsonb_agg(jsonb_build_object(
  'id',id,'name',name,'habit',habit,'gender',gender,'age',age,'profession',profession,'family',family,'reason',reason,
  'trigger',trigger,'voice',voice,'virtual',true,'initial',initial,'goal',goal,'weight',round(trend+(drift-6)*0.035,1),
  'trend',trend,'loss',round(initial-trend,1),'progress',greatest(0,least(100,round((initial-trend)/(initial-goal)*100))),
- 'kept',kept,'habit_strength',strength,'arc_id',act,'arc_title',arc,'arc_start',starts,'arc_end',ends,'phase',phase,
- 'event',case when partner is not null then event||' Собеседник — '||partner||'.' else event end,
+ 'kept',kept,'adherence_status',adherence_status,'kcal_deviation_percent',kcal_deviation_percent,
+ 'missed_agreements',missed_agreements,
+ 'habit_strength',strength,'arc_id',act,'arc_title',arc,'arc_start',starts,'arc_end',ends,'phase',phase,
+ 'event',event || coalesce(' Собеседник — '||partner||'.','') ||
+   case adherence_status
+     when 'on_plan' then ' План на день выполнен.'
+     when 'within_tolerance' then ' Калории в пределах 10% от плана.'
+     when 'off_plan' then ' Отклонение по калориям больше 10%.'
+     when 'mostly_skipped' then ' Дневник пуст, режим питания сбился, договорённость есть без отвлечений пропущена.'
+   end,
  'interaction',case when partner is not null then (id+1+p_day%8)%9 end,'coach',''
 ) order by id) from links
 $$;
