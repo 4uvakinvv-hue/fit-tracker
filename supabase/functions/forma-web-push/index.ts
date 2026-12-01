@@ -57,6 +57,7 @@ Deno.serve(async req=>{
    if(!Number.isSafeInteger(input.ts)||typeof input.signature!=="string"||!(/^[a-f0-9]{64}$/).test(input.signature))return reply({error:"unauthorized"},401);
    const batch=await rpc("forma_web_push_claim",{p_ts:input.ts,p_signature:input.signature});
    if(!batch)return reply({error:"unauthorized"},401);
+   if(!batch.publicKey||!batch.privateKey)await keys();
    const rows=Array.isArray(batch.rows)?batch.rows:[];
    // Bounded parallel delivery; results contain counts, never device tokens or keys.
    await Promise.all(rows.map(async (row:any)=>{

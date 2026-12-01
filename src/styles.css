@@ -4274,12 +4274,14 @@ html:has(.coach-workout-screen),.app-shell-dark>.sub-screen.coach-workout-screen
 /* Forma 2.5 — preserve nav height; reserve the notification row independently
    of the compact wordmark and the season-score column. */
 .home-topbar{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(112px,154px);align-items:start;gap:6px 8px}
-.home-topbar .home-notifications-wide{grid-column:1/-1;display:flex;justify-content:flex-end;align-items:center;min-height:36px;margin:0;padding:2px 3px 1px;flex-shrink:0}
+.home-topbar .home-notifications-wide{grid-column:1/-1;display:flex;justify-content:flex-start;align-items:center;min-height:36px;margin:0;padding:2px 3px 1px;flex-shrink:0}
 .home-topbar .home-notifications-wide button{width:36px;height:36px;flex:0 0 36px;color:#eef6ff}
 .home-topbar .admin-bell svg{width:23px;height:23px;display:block}
 .home-topbar .home-brand-block{min-width:0;width:100%}
 .home-topbar .score-wrap{min-width:0!important;width:100%!important;max-width:none!important}
 .home-topbar .brand-admin-row{display:block;min-width:0}
+.home-topbar .home-notifications-wide .logo-lockup{margin-right:auto;min-width:0}
+.home-topbar .home-profile-link{margin-top:0}
 .home-topbar .logo-lockup.compact{gap:7px;font-size:clamp(20px,6.1vw,30px);white-space:nowrap;letter-spacing:-.04em}
 .home-topbar .logo-lockup.compact .brand-app-icon{width:36px;height:36px;flex-shrink:0}
 .home-topbar .season-motto{white-space:normal}

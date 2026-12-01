@@ -575,7 +575,7 @@ function pointEvents(sessions,dailySteps=[],expeditionDays=[]){
 }
 function scoreHint(sessions,dailySteps=[],expeditionDays=[]){
   const state=streakState(sessions,dailySteps,expeditionDays);
-  if(state.isRecovery)return 'Серия №'+state.closedSeries+' закрыта · сегодня восстановление';
+  if(state.isRecovery)return 'Серия закрыта · сегодня восстановление';
   const dates=ratingActiveDates(sessions,dailySteps,expeditionDays);if(!dates.length)return 'Первый активный день даст +5 баллов';
   const latest=dates[dates.length-1],gap=daysBetween(latest,localDateKey());
   if(gap===0&&state.day)return 'Серия: день '+state.day+' из 6 · сегодня уже в зачёте';
@@ -1113,9 +1113,9 @@ export default function App(){
     return ()=>{active=false;window.removeEventListener('focus',refresh);};
   },[booting,loading,isBoss,authSession?.user?.id]);
 
-  async function toggleAdminWebPush(){
+  async function toggleAdminWebPush(testOnly=false){
     if(!webPushSupported())return await requestDeviceNotificationPermission()?'Локальные уведомления разрешены. Для фоновых открой FORMA в Chrome.':'Разрешите уведомления в настройках устройства';
-    if(adminWebPushRef.current){
+    if(adminWebPushRef.current&&!testOnly){
       await disableAdminWebPush();adminWebPushRef.current=false;setAdminWebPushActive(false);return 'Фоновые уведомления отключены';
     }
     const result=await enableAdminWebPush(authSession.user.id);
@@ -1799,15 +1799,13 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
   return <main className="main-screen home-no-scroll">
     <header className="topbar home-topbar">
       <div className="home-notification-actions home-notifications-wide">
+        <Brand compact/>
         <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>
         {isBoss&&<button type="button" className="admin-bell" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}} aria-label="Личные уведомления">
           <BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}
         </button>}
       </div>
       <div className="home-brand-block">
-        <div className="brand-admin-row">
-          <Brand compact/>
-        </div>
         <button type="button" className="home-profile-link" onClick={onOpenProfile} aria-label="Мой профиль и настройки">
           <ProfileAvatar person={profile} className="home-profile-avatar"/>
           <span className="home-profile-copy"><small>Мой профиль</small><strong>{profile?.name||'Пользователь'}</strong></span>
@@ -1895,7 +1893,10 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
         {!adminNotifications.length&&<div className="empty-state compact-empty">Новых событий пока нет.</div>}
         <button className="secondary-dark" onClick={()=>{setNotificationsOpen(false);onTrainer();}}>Заявки и доступ к тренеру</button>
         <button className="secondary-dark" disabled={adminPushBusy} onClick={async()=>{setAdminPushBusy(true);setAdminPermission('');try{setAdminPermission(await onToggleAdminWebPush());}catch{setAdminPermission('Не удалось подключить фоновые уведомления. Открой FORMA в Chrome на Android и разреши уведомления.');}finally{setAdminPushBusy(false);}}}>{adminPushBusy?'Подключение…':adminWebPushActive?'Отключить фоновые уведомления':'Включить фоновые уведомления'}</button>
-        {adminWebPushActive&&<small role="status">Web Push подключён к этой сессии браузера</small>}
+        {adminWebPushActive&&<>
+          <small role="status">Web Push подключён к этой сессии браузера</small>
+          <button type="button" className="secondary-dark" disabled={adminPushBusy} onClick={async()=>{setAdminPushBusy(true);setAdminPermission('');try{setAdminPermission(await onToggleAdminWebPush(true));}catch{setAdminPermission('Не удалось отправить тестовое уведомление.');}finally{setAdminPushBusy(false);}}}>Отправить тестовый push</button>
+        </>}
         {adminPermission&&<small role="status">{adminPermission}</small>}
         <div className="admin-notification-list">
           {adminNotifications.map(n=><article key={n.id} className={!n.read_at?'unread':''}>
