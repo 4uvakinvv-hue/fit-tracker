@@ -137,12 +137,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete android-v2.2 -y --cleanup-tag || true
-          gh release create android-v2.2 android/app/build/outputs/apk/debug/forma-v2.2.apk android/app/build/outputs/bundle/debug/forma-v2.2.aab --title "Форма Android 2.2" --notes "Forma 2.2: крупный ввод подходов, сплиты месяца и повтор тренировок в тренажёрке." --prerelease
+          gh release create android-v2.2 android/app/build/outputs/apk/debug/forma-v2.2.apk android/app/build/outputs/bundle/debug/forma-v2.2.aab --title "Форма Android 2.2" --notes "Forma 2.2: крупный ввод подходов, сплиты месяца и повтор тренировок в тренажёрке. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
 
       - name: Publish stable Android download
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete android-current -y --cleanup-tag || true
-          gh release create android-current android/app/build/outputs/apk/debug/forma-android.apk --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.2: обновлённая тренажёрка." --prerelease
+          set -euo pipefail
+          next_apk=android/app/build/outputs/apk/debug/forma-android.apk
+          previous_dir=$(mktemp -d)
+          trap 'rm -rf "$previous_dir"' EXIT
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+
+          signing_fingerprint() {
+            "$build_tools/apksigner" verify --print-certs "$1" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p'
+          }
+
+          if ! gh release download android-current --pattern forma-android.apk --dir "$previous_dir"; then
+            echo '::warning::Could not verify the installed Android channel. Keeping the current download.'
+            exit 0
+          fi
+          previous_cert=$(signing_fingerprint "$previous_dir/forma-android.apk")
+          next_cert=$(signing_fingerprint "$next_apk")
+          if [[ -z "$previous_cert" || "$next_cert" != "$previous_cert" ]]; then
+            echo '::warning::The signing certificate changed. Keeping the current Android download for existing installations.'
+            exit 0
+          fi
+
+          gh release delete android-current -y --cleanup-tag
+          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.2: обновлённая тренажёрка." --prerelease
