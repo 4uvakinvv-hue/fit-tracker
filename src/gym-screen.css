@@ -1,5 +1,5 @@
 .gym-wordmark{display:flex;justify-content:center;align-items:center;gap:8px;margin:0 0 8px;color:#eff8ff;font-size:23px;font-weight:950;font-style:italic;letter-spacing:.05em}
-.gym-wordmark i{width:23px;height:16px;transform:skewX(-25deg);background:linear-gradient(to right,var(--season-primary) 44%,transparent 44% 55%,var(--season-primary) 55%);border-radius:2px}
+.gym-wordmark i{flex:0 0 23px;width:23px;height:16px;transform:skewX(-25deg);background:linear-gradient(to right,var(--season-primary,#65caff) 44%,transparent 44% 55%,var(--season-primary,#65caff) 55%);border-radius:2px}
 .gym-screen .gym-coach-top .coach-workout-entry{margin:0;justify-content:center;min-height:48px}
 .gym-screen .gym-tabs button{font-size:clamp(9px,2.75vw,13px);padding-inline:2px}
 .gym-view-summary{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}
@@ -34,3 +34,7 @@
 .coach-plan-actions button { min-height:40px; padding:6px 12px; }
 .coach-plan-actions small { display:block; font-size:11px; }
 .coach-exercise-card>.coach-comment-button { display:block; margin:6px 0 0 auto; }
+
+/* Same seasonal mark in the existing brand positions, without adding headers to other screens. */
+.gym-wordmark.why-kicker{justify-content:flex-start;margin:0 0 8px}
+.gym-wordmark.about-wordmark{justify-content:flex-start}

@@ -4280,10 +4280,9 @@ html:has(.coach-workout-screen),.app-shell-dark>.sub-screen.coach-workout-screen
 .home-topbar .home-brand-block{min-width:0;width:100%}
 .home-topbar .score-wrap{min-width:0!important;width:100%!important;max-width:none!important}
 .home-topbar .brand-admin-row{display:block;min-width:0}
-.home-topbar .home-notifications-wide .logo-lockup{margin-right:auto;min-width:0}
+.home-topbar .home-notifications-wide .home-wordmark{margin:0 auto 0 0;min-width:0;white-space:nowrap;justify-content:flex-start}
 .home-topbar .home-profile-link{margin-top:0}
-.home-topbar .logo-lockup.compact{gap:7px;font-size:clamp(20px,6.1vw,30px);white-space:nowrap;letter-spacing:-.04em}
-.home-topbar .logo-lockup.compact .brand-app-icon{width:36px;height:36px;flex-shrink:0}
+
 .home-topbar .season-motto{white-space:normal}
 .home-quick-row .home-month-workouts{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;padding:7px 10px;border-radius:16px;border:1px solid var(--season-border);background:var(--season-panel);color:#eef6ff}
 .home-month-workouts>span:last-child{min-width:0}
