@@ -1,0 +1,8 @@
+{
+  "name": "forma100-standalone",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test tests/core.test.cjs tests/adapters.test.mjs tests/fatsecret-diary.test.mjs"
+  }
+}
