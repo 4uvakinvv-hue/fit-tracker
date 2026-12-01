@@ -26,6 +26,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned image generator dependency
+        run: python -m pip install Pillow==11.3.0
       - name: Install dependencies
         run: npm install
 
@@ -37,6 +42,7 @@ jobs:
           rm -rf android
           npx cap add android
           npx cap sync android
+          python scripts/prepare-icons.py --android
 
       - name: Configure native step counter
         run: |

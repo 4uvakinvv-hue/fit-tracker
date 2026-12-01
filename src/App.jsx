@@ -21,6 +21,7 @@ import { Flaneuring } from './flaneuring.js';
 import { sanitizeGpsPoints } from './gps-protection.js';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import {visibleRatedMembers,countUnread,newAdminNotifications,notificationId} from './admin-notifications.js';
 import { Share } from '@capacitor/share';
 import gymPhoto from './assets/activities/gym.webp';
 import outdoorPhoto from './assets/activities/outdoor.webp';
@@ -38,8 +39,8 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.3';
-const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-current/forma-android.apk';
+const APP_VERSION = '2.4';
+const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 
@@ -452,8 +453,8 @@ function playBonusHookahEffect(){
 async function requestDeviceNotificationPermission(){
   try{if(Capacitor.isNativePlatform()){const res=await LocalNotifications.requestPermissions();return res?.display==='granted';}if('Notification' in window){return (await Notification.requestPermission())==='granted';}}catch(err){console.warn('Forma notification permission',err);}return false;
 }
-async function showDeviceNotification(title,body,id=Date.now()){
-  try{if(Capacitor.isNativePlatform()){const perm=await LocalNotifications.checkPermissions();if(perm?.display!=='granted')return;await LocalNotifications.schedule({notifications:[{id:Math.abs(Number(id)||Date.now())%2147483000,title,body,schedule:{at:new Date(Date.now()+120)}}]});}else if('Notification' in window&&Notification.permission==='granted'){new Notification(title,{body,icon:import.meta.env.BASE_URL+'icon.svg'});}}catch(err){console.warn('Forma device notification failed',err);}
+async function showDeviceNotification(title,body,id=Date.now(),kind='feed'){
+  try{if(Capacitor.isNativePlatform()){const perm=await LocalNotifications.checkPermissions();if(perm?.display!=='granted')return;await LocalNotifications.schedule({notifications:[{id:Math.abs(Number(id)||Date.now())%2147483000,title,body,extra:{kind},schedule:{at:new Date(Date.now()+120)}}]});}else if('Notification' in window&&Notification.permission==='granted'){new Notification(title,{body,icon:import.meta.env.BASE_URL+'icons/forma-192.png'});}}catch(err){console.warn('Forma device notification failed',err);}
 }
 function feedCategory(type){return type==='new_user'?'new_user':(type==='gps_started'||type==='gps_finished'?'gps':'activity');}
 function feedEventCopy(event){
@@ -627,7 +628,7 @@ function ActivityGlyph({type,className=''}) {
 
 function Brand({compact=false}){
   return <div className={`logo-lockup ${compact?'compact':''}`}>
-    <img className="brand-app-icon" src={`${import.meta.env.BASE_URL}icon.svg`} alt=""/>
+    <img className="brand-app-icon" src={`${import.meta.env.BASE_URL}icons/forma-192.png`} alt=""/>
     <span>Форма</span>
   </div>;
 }
@@ -918,6 +919,7 @@ export default function App(){
   const [isBoss,setIsBoss]=useState(false);
   const [trainerOpen,setTrainerOpen]=useState(false);
   const [adminNotifications,setAdminNotifications]=useState([]);
+  const [adminUnreadCount,setAdminUnreadCount]=useState(0);
   const [saveNotice,setSaveNotice]=useState('');
   const [stepsStatus,setStepsStatus]=useState('loading');
   const [stepsSyncing,setStepsSyncing]=useState(false);
@@ -1103,7 +1105,7 @@ export default function App(){
     }else{
       setLoading(false);setProfile(null);setMembers([]);setPreviousTop5([]);
       setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);
-      setIsBoss(false);setAdminNotifications([]);
+      setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
       setStepsStatus('loading');setStepsDiagnostics(null);
     }
     return ()=>{active=false;};
@@ -1111,26 +1113,39 @@ export default function App(){
 
   useEffect(()=>{
     if(!isBoss||!authSession?.user)return;
-    let active=true;
-
+    const userId=authSession.user.id,key='forma:admin-notified:v1:'+userId;
+    let active=true,busy=false,initialized=false,seen=new Set();
+    try{const saved=localStorage.getItem(key);if(saved!==null){seen=new Set(JSON.parse(saved));initialized=true;}}catch{}
     const refresh=async()=>{
+      if(!active||busy)return;
+      busy=true;
       try{
-        const {data,error}=await supabase
-          .from('admin_notifications')
-          .select('id,type,title,member_name,member_email,created_at,read_at')
-          .eq('recipient_user_id',authSession.user.id)
-          .order('created_at',{ascending:false})
-          .limit(200);
-        if(error)throw error;
-        if(active)setAdminNotifications(data||[]);
-      }catch(err){
-        console.warn('Forma admin notifications refresh failed',err);
-      }
+        const [result,unread]=await Promise.all([
+          supabase.from('admin_notifications').select('id,type,title,member_name,member_email,created_at,read_at').eq('recipient_user_id',userId).order('created_at',{ascending:false}).limit(200),
+          supabase.from('admin_notifications').select('id',{count:'exact',head:true}).eq('recipient_user_id',userId).is('read_at',null)
+        ]);
+        if(result.error)throw result.error;
+        if(!active)return;
+        const rows=result.data||[];
+        setAdminNotifications(rows);
+        setAdminUnreadCount(unread.error?countUnread(rows):Number(unread.count)||0);
+        const fresh=newAdminNotifications(rows,seen,initialized);
+        initialized=true;
+        for(const row of rows)seen.add(row.id);
+        try{localStorage.setItem(key,JSON.stringify([...seen].slice(-1000)));}catch{}
+        for(const row of fresh){
+          if(!active)break;
+          await showDeviceNotification(row.title,row.member_name||'Участник FORMA',notificationId(row.id),'admin');
+        }
+      }catch(err){console.warn('Forma admin notifications refresh failed',err);}
+      finally{busy=false;}
     };
-
     refresh();
+    const channel=supabase.channel('forma-admin-notifications-'+userId)
+      .on('postgres_changes',{event:'*',schema:'public',table:'admin_notifications',filter:'recipient_user_id=eq.'+userId},refresh).subscribe();
     const timer=setInterval(refresh,30000);
-    return ()=>{active=false;clearInterval(timer);};
+    window.addEventListener('focus',refresh);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',refresh);supabase.removeChannel(channel);};
   },[isBoss,authSession?.user?.id]);
 
 
@@ -1389,6 +1404,7 @@ export default function App(){
       const boss=!!bossRes.data;
       setIsBoss(boss);
       setAdminNotifications(boss?(notificationsRes.data||[]):[]);
+      if(boss){const {count,error}=await supabase.from('admin_notifications').select('id',{count:'exact',head:true}).eq('recipient_user_id',userId).is('read_at',null);setAdminUnreadCount(error?countUnread(notificationsRes.data||[]):Number(count)||0);}else setAdminUnreadCount(0);
       progress.onProgress?.(78,'Подготавливаем главный экран');
       return true;
     }catch(err){
@@ -1681,6 +1697,9 @@ export default function App(){
       .eq('recipient_user_id',authSession.user.id);
     if(error)throw error;
     setAdminNotifications(cur=>cur.map(n=>unread.includes(n.id)?{...n,read_at:readAt}:n));
+    setAdminUnreadCount(cur=>Math.max(0,cur-unread.length));
+    const {count,error:countError}=await supabase.from('admin_notifications').select('id',{count:'exact',head:true}).eq('recipient_user_id',authSession.user.id).is('read_at',null);
+    if(!countError)setAdminUnreadCount(Number(count)||0);
   }
 
   function requestTrainer(){setTrainerOpen(true);}
@@ -1691,7 +1710,7 @@ export default function App(){
   if(loadError)return <main className="onboarding dark-screen"><Brand/><h1>Связь с базой</h1><p className="soft-text">{loadError}</p><div className="glass-card onboarding-form"><button className="gradient-button" onClick={loadData}>Повторить</button></div></main>;
 
   return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}`}>
-    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges key={userId} userId={userId} today={programToday}
@@ -1732,7 +1751,7 @@ export default function App(){
     {trainerOpen&&<TrainerModal onClose={()=>setTrainerOpen(false)} onWorkout={()=>{setTrainerOpen(false);navigate('coach-workout');}}/>}
     {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession}/>}
     {screen==='why'&&<WhyScreen onBack={()=>goBack('home')}/>}
-    <FeedNotificationBridge userId={profile?.id} onOpenFeed={()=>navigate('feed')}/>
+    <FeedNotificationBridge userId={profile?.id} isBoss={isBoss} onOpenFeed={()=>navigate('feed')}/>
     {screen!=='coach-workout'&&screen!=='forma100'&&<BottomNav screen={screen} onNavigate={navigate}/>}
   </div>;
 }
@@ -1746,12 +1765,13 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
+function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,adminUnreadCount,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [calendarOpen,setCalendarOpen]=useState(false);
   const events=pointEvents(sessions,dailySteps,expeditionDays).slice(-10).reverse();
-  const unreadNotifications=(adminNotifications||[]).filter(n=>!n.read_at).length;
+  const unreadNotifications=adminUnreadCount;
+  const [adminPermission,setAdminPermission]=useState('');
   const todayKey=localDateKey();
   const season=seasonMeta();
   const seasonProgress=Math.max(0,Math.min(100,(season.day/season.total)*100));
@@ -1767,9 +1787,9 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
         <div className="brand-admin-row">
           <Brand compact/>
           <div className="home-notification-actions">
-            <FeedBell onOpen={onOpenFeed}/>
+            <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>
             {isBoss&&<button className="admin-bell" onClick={async()=>{setNotificationsOpen(true);await onMarkNotificationsRead();}} aria-label="Уведомления администратора">
-              <span>🛡</span>{unreadNotifications>0&&<b>{unreadNotifications>9?'9+':unreadNotifications}</b>}
+              <span>🔔</span>{unreadNotifications>0&&<b>{unreadNotifications}</b>}
             </button>}
           </div>
         </div>
@@ -1855,9 +1875,11 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
         </header>
         {!adminNotifications.length&&<div className="empty-state compact-empty">Новых событий пока нет.</div>}
         <button className="secondary-dark" onClick={()=>{setNotificationsOpen(false);onTrainer();}}>Заявки и доступ к тренеру</button>
+        <button className="secondary-dark" onClick={async()=>setAdminPermission(await requestDeviceNotificationPermission()?'Уведомления разрешены':'Разрешите уведомления в настройках устройства')}>Разрешить уведомления на телефоне</button>
+        {adminPermission&&<small role="status">{adminPermission}</small>}
         <div className="admin-notification-list">
           {adminNotifications.map(n=><article key={n.id} className={!n.read_at?'unread':''}>
-            <span className="admin-notification-icon">{n.type==='trainer_request'?'♟':'👤'}</span>
+            <span className="admin-notification-icon">{n.type==='trainer_request'?'♟':n.type==='forma100_request'?'100%':'👤'}</span>
             <div>
               <strong>{n.title}</strong>
               <small>{n.member_name||'Пользователь'}{n.member_email?' · '+n.member_email:''}</small>
@@ -3271,13 +3293,14 @@ function MembersV17({members,profile,previousTop5}){
   const [events,setEvents]=useState({});
   const [loadingId,setLoadingId]=useState(null);
   const previousTheme=season.previousName==='лето'?'summer':season.previousName==='зима'?'winter':season.previousName==='весна'?'spring':'autumn';
-  const previousVisible=(previousTop5||[]).filter(item=>Number(item.points)>0||item.name===profile?.name);
+  const visibleMembers=visibleRatedMembers(members);
+  const previousVisible=(previousTop5||[]).filter(item=>Number(item.points)>0);
 
   useEffect(()=>{
     const list=leaderboardRef.current;if(!list)return;
     const timer=requestAnimationFrame(()=>{const me=list.querySelector('.leader-row.me');if(!me)return;list.scrollTop=Math.max(0,me.offsetTop-list.clientHeight/2+me.offsetHeight/2);});
     return ()=>cancelAnimationFrame(timer);
-  },[members.length,profile?.id]);
+  },[visibleMembers.length,profile?.id]);
 
   async function toggle(member){
     if(openId===member.id){setOpenId(null);return;}
@@ -3293,10 +3316,10 @@ function MembersV17({members,profile,previousTop5}){
   }
 
   return <main className="tab-screen members-screen members-v17">
-    <div className="members-head"><div><p className="eyebrow-dark">Рейтинг</p><h1>Участники</h1></div><strong>{members.length}</strong></div>
+    <div className="members-head"><div><p className="eyebrow-dark">Рейтинг</p><h1>Участники</h1></div><strong>{visibleMembers.length}</strong></div>
     <section className="season-card"><strong>Сезон {season.name}</strong><span>День {season.day} из {season.total}</span></section>
     <p className="members-caption">Нажми на участника, чтобы увидеть его последние 10 начислений баллов.</p>
-    <div className="leaderboard-scroll" ref={leaderboardRef}><div className="leaderboard">{members.map(m=><div className="leader-item-v17" key={m.id}>
+    <div className="leaderboard-scroll" ref={leaderboardRef}><div className="leaderboard">{!visibleMembers.length&&<div className="empty-state compact-empty">Участников с ненулевым рейтингом пока нет.</div>}{visibleMembers.map(m=><div className="leader-item-v17" key={m.id}>
       <button type="button" className={'leader-row '+(m.id===profile?.id?'me':'')} onClick={()=>toggle(m)}>
         <span className="rank-place">{m.rank}</span><ProfileAvatar person={m} className="member-avatar"/><div><strong>{m.name}{m.id===profile?.id?' · вы':''}</strong><small>{m.rank===1?'Лидер сезона':'Место №'+m.rank}</small><em>Серий: {Number(m.series_count)||0}</em></div><b>★ {m.points||0}</b><i>{openId===m.id?'⌃':'⌄'}</i>
       </button>
@@ -3307,14 +3330,14 @@ function MembersV17({members,profile,previousTop5}){
   </main>;
 }
 
-function FeedBell({onOpen}){
+function FeedBell({onOpen,icon='🔔'}){
   const [count,setCount]=useState(0);
   useEffect(()=>{
     let active=true;const load=async()=>{const {data}=await supabase.rpc('feed_unread_count');if(active)setCount(Number(data)||0);};load();
     const channel=supabase.channel('forma-feed-bell').on('postgres_changes',{event:'INSERT',schema:'public',table:'feed_events'},load).subscribe();
     const timer=setInterval(load,30000);return()=>{active=false;clearInterval(timer);supabase.removeChannel(channel);};
   },[]);
-  return <button className="feed-bell" onClick={onOpen} aria-label="Лента"><span>🔔</span>{count>0&&<b>{count>99?'99+':count}</b>}</button>;
+  return <button className="feed-bell" onClick={onOpen} aria-label="Лента"><span>{icon}</span>{count>0&&<b>{count>99?'99+':count}</b>}</button>;
 }
 function FeedEventCard({event}){
   const copy=feedEventCopy(event),meta=activityMeta(event.activity_type),p=event.payload||{};
@@ -3337,18 +3360,18 @@ function FeedScreen({profile}){
     <div className="feed-list">{!events.length&&<div className="empty-state">В ленте пока тихо.</div>}{events.map(e=><FeedEventCard key={e.id} event={e}/>)}</div>
   </main>;
 }
-function FeedNotificationBridge({userId,onOpenFeed}){
+function FeedNotificationBridge({userId,isBoss,onOpenFeed}){
   useEffect(()=>{
     if(!userId)return;let alive=true,actionHandle;
     const channel=supabase.channel('forma-feed-device-'+userId).on('postgres_changes',{event:'INSERT',schema:'public',table:'feed_events'},async payload=>{
       const row=payload.new;if(!alive||!row||row.actor_id===userId)return;
       const {data:settings}=await supabase.from('notification_settings').select('*').eq('user_id',userId).maybeSingle();
-      if(settings?.push_enabled===false)return;const cat=feedCategory(row.event_type);if(cat==='new_user'&&settings?.push_new_user===false)return;if(cat==='gps'&&settings?.push_gps===false)return;if(cat==='activity'&&settings?.push_activity===false)return;
+      if(settings?.push_enabled===false)return;const cat=feedCategory(row.event_type);if(cat==='new_user'&&(isBoss||settings?.push_new_user===false))return;if(cat==='gps'&&settings?.push_gps===false)return;if(cat==='activity'&&settings?.push_activity===false)return;
       const {data}=await supabase.rpc('feed_recent',{p_limit:25});const event=(data||[]).find(x=>x.id===row.id);if(!event)return;const copy=feedEventCopy(event),nid=Array.from(String(row.id)).reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7);await showDeviceNotification(copy.title,copy.body,nid);
     }).subscribe();
-    if(Capacitor.isNativePlatform())LocalNotifications.addListener('localNotificationActionPerformed',()=>onOpenFeed()).then(h=>{actionHandle=h;}).catch(()=>{});
+    if(Capacitor.isNativePlatform())LocalNotifications.addListener('localNotificationActionPerformed',event=>{if(event.notification?.extra?.kind!=='admin')onOpenFeed();}).then(h=>{actionHandle=h;}).catch(()=>{});
     return()=>{alive=false;supabase.removeChannel(channel);actionHandle?.remove?.();};
-  },[userId]);
+  },[userId,isBoss]);
   return null;
 }
 

@@ -1,9 +1,9 @@
-const CACHE = 'forma-web-v23';
+const CACHE = 'forma-web-v24';
 const ROOT = self.registration.scope;
 const APP_SHELL = [
   ROOT,
   new URL('manifest.webmanifest', ROOT).href,
-  new URL('icon.svg', ROOT).href,
+  ...['forma-32.png','forma-180.png','forma-192.png','forma-512.png','forma-maskable-512.png'].map(file=>new URL('icons/'+file,ROOT).href),
   new URL('splash-v1.8.jpg', ROOT).href,
 ];
 
