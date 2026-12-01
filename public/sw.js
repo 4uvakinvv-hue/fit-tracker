@@ -1,4 +1,4 @@
-const CACHE = 'forma-web-v24';
+const CACHE = 'forma-web-v24-push1';
 const ROOT = self.registration.scope;
 const APP_SHELL = [
   ROOT,
@@ -41,5 +41,28 @@ self.addEventListener('fetch', event => {
       }
       throw error;
     }
+  })());
+});
+
+self.addEventListener('push',event=>{
+  let payload;try{payload=event.data?.json();}catch{return;}
+  if(payload?.kind!=='forma-admin')return;
+  const id=typeof payload.id==='string'&&(/^[a-f0-9-]{36}$/i.test(payload.id)||payload.id==='test')?payload.id:'notice';
+  event.waitUntil(self.registration.showNotification('FORMA',{
+    body:id==='test'?'Тестовое уведомление. Web Push работает.':'Новое личное уведомление. Открой приложение.',
+    icon:new URL('icons/forma-192.png',ROOT).href,
+    tag:'forma-admin-'+id,
+    renotify:false,
+    data:{kind:'forma-admin'}
+  }));
+});
+self.addEventListener('notificationclick',event=>{
+  if(event.notification.data?.kind!=='forma-admin')return;
+  event.notification.close();
+  event.waitUntil((async()=>{
+    const tabs=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    const client=tabs.find(tab=>tab.url.startsWith(ROOT)&&'focus' in tab);
+    if(client){await client.focus();return;}
+    await self.clients.openWindow(ROOT);
   })());
 });

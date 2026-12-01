@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
+import {webPushSupported,enableAdminWebPush,isAdminWebPushActive,disableAdminWebPush,clearOtherAdminWebPush} from './admin-web-push.js';
 import Challenges from './Challenges.jsx';
 import Forma100, {useForma100} from './Forma100.jsx';
 import {favoriteActivities,forma100Day,forma100Days} from './challenge-progress.js';
@@ -852,6 +853,7 @@ function PasswordRecoveryScreen({session,onComplete,onExpired}){
       const {error}=await supabase.auth.updateUser({password});
       if(error)throw error;
       clearPasswordRecoveryUrl();
+      try{await disableAdminWebPush();}catch{}
       await supabase.auth.signOut();
       onComplete('Пароль изменён. Теперь войдите в Forma с новым паролем.');
     }catch(err){
@@ -920,6 +922,8 @@ export default function App(){
   const [trainerOpen,setTrainerOpen]=useState(false);
   const [adminNotifications,setAdminNotifications]=useState([]);
   const [adminUnreadCount,setAdminUnreadCount]=useState(0);
+  const [adminWebPushActive,setAdminWebPushActive]=useState(false);
+  const adminWebPushRef=useRef(false);
   const [saveNotice,setSaveNotice]=useState('');
   const [stepsStatus,setStepsStatus]=useState('loading');
   const [stepsSyncing,setStepsSyncing]=useState(false);
@@ -1112,6 +1116,32 @@ export default function App(){
   },[authSession?.user?.id,passwordRecovery]);
 
   useEffect(()=>{
+    if(booting||loading)return;
+    const owner=isBoss?authSession?.user?.id:null;
+    let active=true;
+    adminWebPushRef.current=false;setAdminWebPushActive(false);
+    const refresh=async()=>{
+      await clearOtherAdminWebPush(owner);
+      if(!owner||!active)return;
+      const enabled=await isAdminWebPushActive(owner);
+      if(active){adminWebPushRef.current=enabled;setAdminWebPushActive(enabled);}
+    };
+    void refresh();
+    window.addEventListener('focus',refresh);
+    return ()=>{active=false;window.removeEventListener('focus',refresh);};
+  },[booting,loading,isBoss,authSession?.user?.id]);
+
+  async function toggleAdminWebPush(){
+    if(!webPushSupported())return await requestDeviceNotificationPermission()?'Локальные уведомления разрешены. Для фоновых открой FORMA в Chrome.':'Разрешите уведомления в настройках устройства';
+    if(adminWebPushRef.current){
+      await disableAdminWebPush();adminWebPushRef.current=false;setAdminWebPushActive(false);return 'Фоновые уведомления отключены';
+    }
+    const result=await enableAdminWebPush(authSession.user.id);
+    adminWebPushRef.current=true;setAdminWebPushActive(true);
+    return result.test==='accepted'?'Подписка активна. Тест отправлен, проверь уведомление.':result.test?'Подписка активна, но тест не принят сервером доставки.':'Подписка активна. Повторный тест доступен через 2 минуты.';
+  }
+
+  useEffect(()=>{
     if(!isBoss||!authSession?.user)return;
     const userId=authSession.user.id,key='forma:admin-notified:v1:'+userId;
     let active=true,busy=false,initialized=false,seen=new Set();
@@ -1135,7 +1165,7 @@ export default function App(){
         try{localStorage.setItem(key,JSON.stringify([...seen].slice(-1000)));}catch{}
         for(const row of fresh){
           if(!active)break;
-          await showDeviceNotification(row.title,row.member_name||'Участник FORMA',notificationId(row.id),'admin');
+          if(!adminWebPushRef.current)await showDeviceNotification(row.title,row.member_name||'Участник FORMA',notificationId(row.id),'admin');
         }
       }catch(err){console.warn('Forma admin notifications refresh failed',err);}
       finally{busy=false;}
@@ -1710,7 +1740,7 @@ export default function App(){
   if(loadError)return <main className="onboarding dark-screen"><Brand/><h1>Связь с базой</h1><p className="soft-text">{loadError}</p><div className="glass-card onboarding-form"><button className="gradient-button" onClick={loadData}>Повторить</button></div></main>;
 
   return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}`}>
-    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges key={userId} userId={userId} today={programToday}
@@ -1765,13 +1795,14 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,adminUnreadCount,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
+function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [calendarOpen,setCalendarOpen]=useState(false);
   const events=pointEvents(sessions,dailySteps,expeditionDays).slice(-10).reverse();
   const unreadNotifications=adminUnreadCount;
   const [adminPermission,setAdminPermission]=useState('');
+  const [adminPushBusy,setAdminPushBusy]=useState(false);
   const todayKey=localDateKey();
   const season=seasonMeta();
   const seasonProgress=Math.max(0,Math.min(100,(season.day/season.total)*100));
@@ -1875,7 +1906,8 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
         </header>
         {!adminNotifications.length&&<div className="empty-state compact-empty">Новых событий пока нет.</div>}
         <button className="secondary-dark" onClick={()=>{setNotificationsOpen(false);onTrainer();}}>Заявки и доступ к тренеру</button>
-        <button className="secondary-dark" onClick={async()=>setAdminPermission(await requestDeviceNotificationPermission()?'Уведомления разрешены':'Разрешите уведомления в настройках устройства')}>Разрешить уведомления на телефоне</button>
+        <button className="secondary-dark" disabled={adminPushBusy} onClick={async()=>{setAdminPushBusy(true);setAdminPermission('');try{setAdminPermission(await onToggleAdminWebPush());}catch{setAdminPermission('Не удалось подключить фоновые уведомления. Открой FORMA в Chrome на Android и разреши уведомления.');}finally{setAdminPushBusy(false);}}}>{adminPushBusy?'Подключение…':adminWebPushActive?'Отключить фоновые уведомления':'Включить фоновые уведомления'}</button>
+        {adminWebPushActive&&<small role="status">Web Push подключён к этой сессии браузера</small>}
         {adminPermission&&<small role="status">{adminPermission}</small>}
         <div className="admin-notification-list">
           {adminNotifications.map(n=><article key={n.id} className={!n.read_at?'unread':''}>
