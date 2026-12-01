@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
+import BrandWordmark from './BrandWordmark.jsx';
 import {webPushSupported,enableAdminWebPush,isAdminWebPushActive,disableAdminWebPush,clearOtherAdminWebPush} from './admin-web-push.js';
 import Challenges from './Challenges.jsx';
 import Forma100, {useForma100} from './Forma100.jsx';
@@ -609,10 +610,7 @@ function ActivityGlyph({type,className=''}) {
 }
 
 function Brand({compact=false}){
-  return <div className={`logo-lockup ${compact?'compact':''}`}>
-    <img className="brand-app-icon" src={`${import.meta.env.BASE_URL}icons/forma-192.png`} alt=""/>
-    <span>Форма</span>
-  </div>;
+  return <BrandWordmark className={compact?'home-wordmark':'auth-wordmark'}/>;
 }
 
 function SplashScreen({progress=8,stage='Запуск приложения'}){
@@ -1936,7 +1934,7 @@ function WhyScreen({onBack}){
     <ScreenBack onBack={onBack} title="О чём это приложение"/>
 
     <section className="why-intro glass-card">
-      <span className="why-kicker">Форма</span>
+      <BrandWordmark as="span" className="why-kicker"/>
       <h1>Не про идеальные тренировки.<br/>Про то, чтобы чаще двигаться.</h1>
       <p>Неважно, что именно ты делаешь: идёшь в зал, катаешься на велосипеде, гуляешь, занимаешься на турниках или уходишь в поход. Всё это — активность.</p>
     </section>
@@ -2089,7 +2087,7 @@ function AboutScreen({onGuide}){
     </section>
 
     <section className="about-concept-hero glass-card">
-      <h2>FORMA</h2>
+      <BrandWordmark as="h2" className="about-wordmark"/>
       <p>Стань человеком, которым обещал себе стать.</p>
       <p>Записывай силовые и уличные тренировки, следи за шагами и прогрессом, участвуй в челленджах. В тренажёрке можно вести свою программу или выполнять план тренера.</p>
       <button className="secondary-dark" onClick={onGuide}>Инструкция</button>

@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import ExercisePicker from './ExercisePicker.jsx';
+import BrandWordmark from './BrandWordmark.jsx';
 import GymResultFields,{GymApproachToggle} from './GymResultFields.jsx';
 import {exerciseTechnique} from './exercise-technique.js';
 import {supersetGroup,restCue} from './coach-presentation.js';
@@ -77,7 +78,7 @@ export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate
  const visibleRows=[...blocks.slice(0,8).flat(),...indexedRows.filter(r=>!String(r.exercise||'').trim()).slice(0,Math.max(0,8-blocks.length))];
  const overflowRows=blocks.slice(8).flat();
  const total=Math.round(tonnage([...data.baseRows,...data.extraRows])).toLocaleString('ru-RU');
- return <main className="sub-screen gym-screen"><div className="gym-wordmark"><i aria-hidden="true"/>FORMA</div><div className="screen-back-row"><button className="back-button" onClick={onBack}>‹</button><strong>Тренировка</strong></div>
+ return <main className="sub-screen gym-screen"><BrandWordmark/><div className="screen-back-row"><button className="back-button" onClick={onBack}>‹</button><strong>Тренировка</strong></div>
   <section className="gym-coach-top" style={{display:'grid',gap:8,margin:'12px 0 18px'}}><button type="button" className="gradient-button coach-workout-entry" style={{width:'100%',minHeight:52,fontSize:16,fontWeight:800}} onClick={openCoach}>Тренировка от тренера <b>›</b></button>{coachAccess==='active'&&<small>Подписка активна — твой индивидуальный план доступен</small>}{coachAccess==='checking'&&<small>Проверяем доступ к тренеру…</small>}{coachMessage&&<p role="status" className="soft-text">{coachMessage}</p>}</section>
   <p className="gym-draft-status" role="status">{notice}. В историю попадёт только после сохранения тренировки.</p>
   <div className="gym-monthly-buttons">
