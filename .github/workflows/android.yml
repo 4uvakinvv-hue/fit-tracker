@@ -26,7 +26,7 @@ jobs:
       matrix:
         channel: ${{ fromJSON(github.event_name == 'push' && '["github","rustore"]' || (inputs.rustore_version_code != '' && '["rustore"]' || '["github"]')) }}
     env:
-      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2301') || '' }}
+      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2401') || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +39,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned image generator dependency
+        run: python -m pip install Pillow==11.3.0
       - name: Install dependencies
         run: npm install
 
@@ -50,6 +55,7 @@ jobs:
           rm -rf android
           npx cap add android
           npx cap sync android
+          python scripts/prepare-icons.py --android
 
       - name: Configure native step counter, Health Connect and Android version
         run: |
@@ -65,8 +71,8 @@ jobs:
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
           sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
-          sed -i 's/versionCode 1/versionCode 2300/' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "2.3"/' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 2400/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "2.4"/' android/app/build.gradle
 
       - name: Build and sign RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
@@ -117,15 +123,37 @@ jobs:
           path: forma-rustore.apk
           if-no-files-found: error
 
+      - name: Publish stable signed Android download
+        if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp forma-rustore.apk forma-android.apk
+          previous_dir=$(mktemp -d)
+          trap 'rm -rf "$previous_dir"' EXIT
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          if gh release view android-signed-current >/dev/null 2>&1; then
+            gh release download android-signed-current --pattern forma-android.apk --dir "$previous_dir"
+            previous_cert=$("$build_tools/apksigner" verify --print-certs "$previous_dir/forma-android.apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+            next_cert=$("$build_tools/apksigner" verify --print-certs forma-android.apk | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+            [[ -n "$previous_cert" && "$previous_cert" == "$next_cert" ]] || { echo '::error::Signed channel certificate mismatch'; exit 1; }
+            previous_code=$("$build_tools/aapt" dump badging "$previous_dir/forma-android.apk" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
+            [[ "$previous_code" =~ ^[0-9]+$ ]] && (( RUSTORE_VERSION_CODE >= previous_code )) || { echo '::error::Signed channel version downgrade'; exit 1; }
+            gh release upload android-signed-current forma-android.apk --clobber
+          else
+            gh release create android-signed-current forma-android.apk --title 'FORMA Android — подписанная актуальная версия' --notes 'Стабильный канал с подписью RuStore. Сборки с другой подписью не обновляются поверх этой версии.' --prerelease
+          fi
+
       - name: Build APK
         if: env.RUSTORE_VERSION_CODE == ''
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug bundleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.3.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.4.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.3.aab
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.4.aab
 
       - name: Upload workflow artifact
         if: env.RUSTORE_VERSION_CODE == ''
@@ -133,16 +161,16 @@ jobs:
         with:
           name: forma-android
           path: |
-            android/app/build/outputs/apk/debug/forma-v2.3.apk
-            android/app/build/outputs/bundle/debug/forma-v2.3.aab
+            android/app/build/outputs/apk/debug/forma-v2.4.apk
+            android/app/build/outputs/bundle/debug/forma-v2.4.aab
 
       - name: Publish versioned release
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete android-v2.3 -y --cleanup-tag || true
-          gh release create android-v2.3 android/app/build/outputs/apk/debug/forma-v2.3.apk android/app/build/outputs/bundle/debug/forma-v2.3.aab --title "Форма Android 2.3" --notes "Forma 2.3: челленджи, FORMA 100%, избранное и быстрый доступ к технике. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
+          gh release delete android-v2.4 -y --cleanup-tag || true
+          gh release create android-v2.4 android/app/build/outputs/apk/debug/forma-v2.4.apk android/app/build/outputs/bundle/debug/forma-v2.4.aab --title "Форма Android 2.4" --notes "Forma 2.4: челленджи, FORMA 100%, избранное и быстрый доступ к технике. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
 
       - name: Publish stable Android download
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
@@ -171,4 +199,4 @@ jobs:
           fi
 
           gh release delete android-current -y --cleanup-tag
-          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.3: челленджи и FORMA 100%." --prerelease
+          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.4: челленджи и FORMA 100%." --prerelease
