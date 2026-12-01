@@ -110,6 +110,7 @@ function ExerciseBlock({title,rows,group,kind,onChange,extraNames,expanded,onExp
      <ExercisePicker value={r.exercise} group={group} extra={extraNames} onChange={value=>setField('exercise',value)}/>
      {r.exercise&&<button type="button" className={`exercise-note-button ${r.comment?'has-note':''}`} aria-label="Комментарий" aria-expanded={openComment===i} onClick={()=>setOpenComment(openComment===i?null:i)}>▤</button>}
     </div>
+    {r.exercise?<Technique key={r.exercise} exercise={r.exercise}/>:i===0&&<p className="gym-technique-empty">После выбора здесь появится «Техника выполнения».</p>}
     {r.exercise&&(detail||Array.isArray(r.approaches)
      ? detail?<span className="gym-set-count">{approaches.length} подх.</span>:<button type="button" className="gym-approaches-summary" onClick={onExpand}>{approaches.length} подх. · по подходам ›</button>
      : <div className="gym-metrics">
@@ -126,7 +127,7 @@ function ExerciseBlock({title,rows,group,kind,onChange,extraNames,expanded,onExp
     <button type="button" className="secondary-dark" disabled={approaches.length>=50} onClick={()=>replaceApproaches([...approaches,{reps:'',weight:''}])}>Добавить подход</button>
    </div>}
    {r.exercise&&bodyweightMode(r.exercise)!=='external'&&<label className="gym-bodyweight">Собственный вес, кг <input inputMode="decimal" value={r.bodyWeight??''} onChange={event=>setField('bodyWeight',event.target.value)}/></label>}
-   {pair&&<small className="coach-superset-badge">Суперсет {pair.label} · {pair.position}/{pair.size}{pair.last?` · ${restCue(r)||'Отдых после пары'}`:' · Без отдыха → следующее упражнение'}</small>}{openComment===i&&<div className="exercise-comment-row"><input value={r.comment||''} onChange={e=>onChange(r.sourceKind||kind,r.sourceIndex??i,'comment',e.target.value)} placeholder="Комментарий к упражнению"/><button onClick={()=>setOpenComment(null)}>Готово</button></div>}{r.exercise&&<Technique key={r.exercise} exercise={r.exercise}/>}</article>})}</div>
+   {pair&&<small className="coach-superset-badge">Суперсет {pair.label} · {pair.position}/{pair.size}{pair.last?` · ${restCue(r)||'Отдых после пары'}`:' · Без отдыха → следующее упражнение'}</small>}{openComment===i&&<div className="exercise-comment-row"><input value={r.comment||''} onChange={e=>onChange(r.sourceKind||kind,r.sourceIndex??i,'comment',e.target.value)} placeholder="Комментарий к упражнению"/><button onClick={()=>setOpenComment(null)}>Готово</button></div>}</article>})}</div>
  </section>;
 }
 

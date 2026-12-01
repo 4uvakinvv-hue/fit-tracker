@@ -8,8 +8,9 @@ const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const picker = app.slice(app.indexOf('function AddTraining('), app.indexOf('function ScreenBack('));
 
-test('five approved photo cards have no extra icons or duplicated labels', () => {
-  assert.match(picker, /ACTIVITIES\.map\(a=><button[^\n]*approved-photo-card/);
+test('five approved photo cards keep their labels and a separate favorite button', () => {
+  assert.match(picker, /ACTIVITIES\.map\(a=>\{[\s\S]*?<button[^\n]*approved-photo-card/);
+  assert.match(picker, /<button[^\n]*className="activity-favorite"[^\n]*aria-pressed/);
   assert.match(picker, /aria-label=\{a\.label\}/);
   assert.match(picker, /className="forma-card-image approved-card-image" src=\{APPROVED_PICKER_CARDS\[a\.id\]\}/);
   assert.doesNotMatch(picker, /<ActivityGlyph/);

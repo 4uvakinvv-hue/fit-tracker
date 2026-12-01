@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
+import Challenges from './Challenges.jsx';
+import Forma100, {useForma100} from './Forma100.jsx';
+import {favoriteActivities,forma100Day,forma100Days} from './challenge-progress.js';
 import TrainerModal from './TrainerModal.jsx';
 import GymTraining from './GymTraining.jsx';
 import {GROUPS,todayMoscow,setManualGroup} from './gym-drafts.js';
@@ -34,7 +37,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -883,6 +886,20 @@ function PasswordRecoveryScreen({session,onComplete,onExpired}){
 
 export default function App(){
   const [authSession,setAuthSession]=useState(null);
+  const userId=authSession?.user.id;
+  const [favoriteState,setFavoriteState]=useState(null);
+  const favoriteIds=favoriteState?.userId===userId&&favoriteState ? favoriteState.ids : favoriteActivities(userId,localStorage);
+  const program=useForma100(userId);
+  const programToday=todayMoscow();
+  const programDay=program.baseline?forma100Day(program.baseline.measured_on,programToday):null;
+
+  function toggleFavorite(id){
+    if(!userId)return;
+    const ids=favoriteIds.includes(id)?favoriteIds.filter(value=>value!==id):[...favoriteIds,id];
+    try{localStorage.setItem('forma:favorites:'+userId,JSON.stringify(ids));}catch{/* The current session can still use its selections. */}
+    setFavoriteState({userId,ids});
+  }
+
   const [passwordRecovery,setPasswordRecovery]=useState(()=>isPasswordRecoveryUrl());
   const [authNotice,setAuthNotice]=useState('');
   const [profile,setProfile]=useState(null);
@@ -1417,6 +1434,11 @@ export default function App(){
     navigate('add-training');
   }
 
+  function openFavorite(type){
+    setDraftDateKey(selectedDateKey||localDateKey());
+    navigate(type);
+  }
+
   async function chooseType(type){
     if(type==='outdoor'){navigate('outdoor');return;}
     await savePlan(draftDateKey,type,'','planned');navigate(type);
@@ -1707,14 +1729,24 @@ export default function App(){
   if(loadError)return <main className="onboarding dark-screen"><Brand/><h1>Связь с базой</h1><p className="soft-text">{loadError}</p><div className="glass-card onboarding-form"><button className="gradient-button" onClick={loadData}>Повторить</button></div></main>;
 
   return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}`}>
-    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} hookahEvents={hookahEvents} hookahProgramStartedOn={hookahProgramStartedOn} canUndoHookah={!!undoHookahId} onHookah={addHookah} onBonusHookah={addBonusHookah} onUndoHookah={undoHookah} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}/>}
+    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} hookahEvents={hookahEvents} hookahProgramStartedOn={hookahProgramStartedOn} canUndoHookah={!!undoHookahId} onHookah={addHookah} onBonusHookah={addBonusHookah} onUndoHookah={undoHookah} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+      favoriteIds={favoriteIds} onOpenFavorite={openFavorite} onChallenges={()=>navigate('challenges')}
+      programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
+    {screen==='challenges'&&<Challenges key={userId} userId={userId} today={programToday}
+      sessions={numberedSessions} steps={dailySteps} program={program} onBack={()=>goBack('home')}
+      photos={{gym:gymPhoto,steps:stepsPhoto,bike:outdoorPhoto}} onOpenProgram={()=>navigate('forma100')}/>}
+    {screen==='forma100'&&program.baseline&&<Forma100 key={userId} userId={userId} baseline={program.baseline}
+      name={profile?.name} today={programToday} onBack={()=>goBack('challenges')}/>}
+    {screen==='forma100'&&!program.baseline&&<main className="sub-screen"><ScreenBack onBack={()=>goBack('challenges')}/>
+      <h1>FORMA 100%</h1><p role="status">{program.loading?'Загружаем программу…':'Не удалось открыть программу.'}</p>
+      {!program.loading&&<button type="button" className="secondary-dark" onClick={()=>program.reload()}>Повторить загрузку</button>}</main>}
     {screen==='history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession}/>}
     {screen.startsWith('history-')&&screen!=='steps-history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession} filterType={screen.slice(8)}/>}
     {screen==='steps-history'&&<StepsHistoryV17 dailySteps={dailySteps} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
     {screen==='stats'&&<StatisticsV17 sessions={numberedSessions} dailySteps={dailySteps} isBoss={isBoss} hookahEvents={hookahEvents} hookahStartedOn={hookahStartedOn} hookahProgramStartedOn={hookahProgramStartedOn} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
-    {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>} 
-    {screen==='feed'&&<FeedScreen profile={profile}/>} 
-    {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType}/>}
+    {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>}
+    {screen==='feed'&&<FeedScreen profile={profile}/>}
+    {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType} favoriteIds={favoriteIds} onFavorite={toggleFavorite}/>}
     {screen==='gym'&&<GymTraining userId={authSession.user.id} onTrainerWorkout={()=>navigate('coach-workout')} onApplySplit={days=>requestTemplateChange(monthlyTemplates(todayMoscow(),days))} sessions={numberedSessions} gymTemplates={gymTemplates} onSaveTemplate={saveTemplate} onBack={()=>goBack('add-training')} onHistory={()=>navigate('gym-history')} onSave={saveSession} onTrainerRequest={requestTrainer}/>}
     {screen==='gym-history'&&<GymHistory onRepeat={repeatGymSession} sessions={numberedSessions.filter(s=>s.type==='gym'&&isHistorySession(s))} onBack={()=>goBack('gym')}/>}
     {gymTemplateChange&&<div className="modal-backdrop"><section className="glass-card gym-template-dialog" role="dialog" aria-modal="true" aria-labelledby="gym-template-dialog-title">
@@ -1725,7 +1757,7 @@ export default function App(){
       <button type="button" className="gradient-button" disabled={gymTemplateSaving} onClick={()=>confirmTemplateChange(gymTemplateChange)}>{gymTemplateSaving?'Сохраняем…':gymTemplateChange.slots.length?'Заменить':'Повторить'}</button></div>
     </section></div>}
     {screen==='outdoor'&&<OutdoorTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onSave={saveSession} onSaveExpedition={saveExpedition}/>}
-    {screen==='crossfit'&&<CrossFitTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onBack={()=>goBack('add-training')} onSave={saveSession}/>} 
+    {screen==='crossfit'&&<CrossFitTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onBack={()=>goBack('add-training')} onSave={saveSession}/>}
     {screen==='workout'&&<WorkoutTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onHistory={()=>navigate('workout-history')} onSave={saveSession}/>}
     {screen==='workout-history'&&<WorkoutHistory sessions={numberedSessions.filter(s=>s.type==='workout'&&isHistorySession(s))} onBack={()=>goBack('workout')}/>}
     {screen==='combat'&&<CombatTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onHistory={()=>navigate('combat-history')} onSave={saveSession}/>}
@@ -1739,20 +1771,20 @@ export default function App(){
     {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession}/>}
     {screen==='why'&&<WhyScreen onBack={()=>goBack('home')}/>}
     <FeedNotificationBridge userId={profile?.id} onOpenFeed={()=>navigate('feed')}/>
-    {screen!=='coach-workout'&&<BottomNav screen={screen} onNavigate={navigate}/>}
+    {screen!=='coach-workout'&&screen!=='forma100'&&<BottomNav screen={screen} onNavigate={navigate}/>}
   </div>;
 }
 
 function BottomNav({screen,onNavigate}){
   const homeScreens=['add-training','gym','gym-history','outdoor','bike','workout','workout-history','combat','combat-history','hike','hike-history','crossfit','why'];
   const active=homeScreens.includes(screen)?'home':(screen==='history'||screen.startsWith('history-')||screen==='steps-history'?'':screen);
-  const items=[['home','⌂','Главная'],['feed','◉','Лента'],['stats','▤','Статистика'],['members','♟','Участники'],['about','ⓘ','О приложении']];
-  return <nav className="bottom-nav five">
+  const items=[['home','⌂','Главная'],['feed','◉','Лента'],['challenges','◇','Челленджи'],['stats','▤','Статистика'],['members','♟','Участники'],['about','ⓘ','О приложении']];
+  return <nav className="bottom-nav six forma-main-nav">
     {items.map(([key,icon,label])=><button key={key} className={active===key?'active':''} onClick={()=>onNavigate(key)}><span className="nav-icon">{icon}</span>{label}</button>)}
   </nav>;
 }
 
-function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,onTrainer,onMarkNotificationsRead,hookahEvents,hookahProgramStartedOn,canUndoHookah,onHookah,onBonusHookah,onUndoHookah,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout}){
+function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,onTrainer,onMarkNotificationsRead,hookahEvents,hookahProgramStartedOn,canUndoHookah,onHookah,onBonusHookah,onUndoHookah,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,onChallenges,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const events=pointEvents(sessions,dailySteps,hookahEvents,expeditionDays).slice(-10).reverse();
@@ -1849,6 +1881,16 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
     <DateWheelV17 schedule={schedule} dailySteps={dailySteps} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey}/>
     <StreakStrip streak={streak} state={streakInfo}/>
 
+    <div className="home-quick">
+      {favoriteIds.length>0&&<div className="home-favorite-grid" aria-label="Избранные активности">
+        {ACTIVITIES.filter(activity=>favoriteIds.includes(activity.id)).map(activity=>
+          <button type="button" key={activity.id} aria-label={activity.label} onClick={()=>onOpenFavorite(activity.id)}>
+            <img src={APPROVED_PICKER_CARDS[activity.id]} alt=""/>
+          </button>)}
+      </div>}
+      {programDay>0&&programDay<=forma100Days&&<button type="button" className="secondary-dark" onClick={onOpenProgram}>FORMA 100% · День {programDay} из {forma100Days}</button>}
+      <button type="button" className="secondary-dark" onClick={onChallenges}>Челленджи</button>
+    </div>
     <button className="gradient-button workout-cta" onClick={onOpenWorkout}><span>＋</span>Добавить тренировку<b>›</b></button>
     <p className="helper-text">Выбранная дата: {formatDate(selectedDateKey)}.</p>
     {saveNotice&&<div className="save-toast">✓ {saveNotice}</div>}
@@ -2169,7 +2211,13 @@ function DateWheel({schedule,dailySteps,selectedDateKey,setSelectedDateKey}){
   </section>;
 }
 
-function AddTraining({dateKey,setDateKey,onProposal,onBack,onChoose}){
+function AddTraining({dateKey,setDateKey,onProposal,onBack,onChoose,favoriteIds,onFavorite}){
+  const [favoriteHint,setFavoriteHint]=useState(null);
+  useEffect(()=>{
+    if(!favoriteHint)return;
+    const timer=setTimeout(()=>setFavoriteHint(null),2400);
+    return ()=>clearTimeout(timer);
+  },[favoriteHint]);
   const [otherOpen,setOtherOpen]=useState(false);
   const [text,setText]=useState('');
   const [sent,setSent]=useState(false);
@@ -2191,10 +2239,21 @@ function AddTraining({dateKey,setDateKey,onProposal,onBack,onChoose}){
     </label>
 
     <div className="activity-grid add-grid compact-activity-grid">
-      {ACTIVITIES.map(a=><button key={a.id} type="button" aria-label={a.label} className={`activity-choice ${a.accent} has-photo approved-photo-card`} onClick={()=>onChoose(a.id)}>
-        <img className="forma-card-image approved-card-image" src={APPROVED_PICKER_CARDS[a.id]} alt="" aria-hidden="true" draggable="false" onError={e=>{e.currentTarget.hidden=true;e.currentTarget.parentElement.classList.add('approved-image-failed');}}/>
-        <strong className="approved-card-fallback" aria-hidden="true">{a.label}</strong>
-      </button>)}
+      {ACTIVITIES.map(a=>{
+        const isFavorite=favoriteIds.includes(a.id);
+        const label=isFavorite?'Убрать из избранного':'Добавить в избранное';
+        return <div key={a.id} className="activity-favorite-wrap">
+          <button type="button" aria-label={a.label} className={`activity-choice ${a.accent} has-photo approved-photo-card`} onClick={()=>onChoose(a.id)}>
+            <img className="forma-card-image approved-card-image" src={APPROVED_PICKER_CARDS[a.id]} alt="" aria-hidden="true" draggable="false" onError={e=>{e.currentTarget.hidden=true;e.currentTarget.parentElement.classList.add('approved-image-failed');}}/>
+            <strong className="approved-card-fallback" aria-hidden="true">{a.label}</strong>
+          </button>
+          <button type="button" className="activity-favorite" aria-label={label+' · '+a.label} aria-pressed={isFavorite} title={label}
+            onClick={()=>{onFavorite(a.id);setFavoriteHint({id:a.id,label:isFavorite?'Убрано из избранного':'Добавлено в избранное'});}}>
+            <span aria-hidden="true">{isFavorite?'★':'☆'}</span>
+          </button>
+          {favoriteHint?.id===a.id&&<small className="activity-favorite-tip" role="status">{favoriteHint.label}</small>}
+        </div>;
+      })}
       <button type="button" className="activity-choice other-choice approved-other-choice" onClick={()=>{setOtherOpen(true);setSent(false);}}>
         <strong>Другое</strong>
       </button>
