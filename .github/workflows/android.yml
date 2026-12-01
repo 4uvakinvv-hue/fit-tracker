@@ -26,7 +26,7 @@ jobs:
       matrix:
         channel: ${{ fromJSON(github.event_name == 'push' && '["github","rustore"]' || (inputs.rustore_version_code != '' && '["rustore"]' || '["github"]')) }}
     env:
-      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2401') || '' }}
+      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2501') || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -71,8 +71,8 @@ jobs:
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
           sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
-          sed -i 's/versionCode 1/versionCode 2400/' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "2.4"/' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 2500/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "2.5"/' android/app/build.gradle
 
       - name: Build and sign RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
@@ -151,9 +151,9 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug bundleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.4.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.5.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.4.aab
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.5.aab
 
       - name: Upload workflow artifact
         if: env.RUSTORE_VERSION_CODE == ''
@@ -161,16 +161,16 @@ jobs:
         with:
           name: forma-android
           path: |
-            android/app/build/outputs/apk/debug/forma-v2.4.apk
-            android/app/build/outputs/bundle/debug/forma-v2.4.aab
+            android/app/build/outputs/apk/debug/forma-v2.5.apk
+            android/app/build/outputs/bundle/debug/forma-v2.5.aab
 
       - name: Publish versioned release
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete android-v2.4 -y --cleanup-tag || true
-          gh release create android-v2.4 android/app/build/outputs/apk/debug/forma-v2.4.apk android/app/build/outputs/bundle/debug/forma-v2.4.aab --title "Форма Android 2.4" --notes "Forma 2.4: челленджи, FORMA 100%, избранное и быстрый доступ к технике. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
+          gh release delete android-v2.5 -y --cleanup-tag || true
+          gh release create android-v2.5 android/app/build/outputs/apk/debug/forma-v2.5.apk android/app/build/outputs/bundle/debug/forma-v2.5.aab --title "Форма Android 2.5" --notes "Forma 2.5: челленджи, FORMA 100%, избранное и быстрый доступ к технике. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
 
       - name: Publish stable Android download
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
@@ -199,4 +199,4 @@ jobs:
           fi
 
           gh release delete android-current -y --cleanup-tag
-          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.4: челленджи и FORMA 100%." --prerelease
+          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.5: челленджи и FORMA 100%." --prerelease
