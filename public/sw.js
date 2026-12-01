@@ -1,10 +1,10 @@
-const CACHE = 'forma-web-v24-push1';
+const CACHE = 'forma-web-v25';
 const ROOT = self.registration.scope;
 const APP_SHELL = [
   ROOT,
   new URL('manifest.webmanifest', ROOT).href,
   ...['forma-32.png','forma-180.png','forma-192.png','forma-512.png','forma-maskable-512.png'].map(file=>new URL('icons/'+file,ROOT).href),
-  new URL('splash-v1.8.jpg', ROOT).href,
+  new URL('icons/splash-art.jpg', ROOT).href,
 ];
 
 self.addEventListener('install', event => {

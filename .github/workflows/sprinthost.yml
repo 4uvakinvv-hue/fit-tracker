@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: forma-web-v2.4
+  group: forma-web-v2.5
   cancel-in-progress: true
 
 jobs:
@@ -35,16 +35,16 @@ jobs:
       - name: Create Sprinthost archive
         run: |
           cd dist
-          zip -r ../forma-web-v2.4.zip .
+          zip -r ../forma-web-v2.5.zip .
           cd ..
-          cp forma-web-v2.4.zip forma-web.zip
+          cp forma-web-v2.5.zip forma-web.zip
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: forma-web-sprinthost
           path: |
-            forma-web-v2.4.zip
+            forma-web-v2.5.zip
             forma-web.zip
 
       - name: Publish versioned web package
@@ -52,8 +52,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete web-v2.4 -y --cleanup-tag || true
-          gh release create web-v2.4 forma-web-v2.4.zip --title "Форма Web 2.4 · Sprinthost" --notes "Готовая production-сборка для загрузки в корень сайта на Sprinthost." --prerelease
+          gh release delete web-v2.5 -y --cleanup-tag || true
+          gh release create web-v2.5 forma-web-v2.5.zip --title "Форма Web 2.5 · Sprinthost" --notes "Готовая production-сборка для загрузки в корень сайта на Sprinthost." --prerelease
 
       - name: Publish stable web package
         if: github.ref == 'refs/heads/main'

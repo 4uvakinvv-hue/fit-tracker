@@ -35,6 +35,11 @@ def web():
     for size in (32, 180, 192, 512):
         save(image.resize((size, size), resample), out / f"forma-{size}.png")
     save(padded(512, .88), out / "forma-maskable-512.png")
+    # Keep the approved illustration, remove the obsolete baked-in top logo,
+    # slogan, and decorative bottom progress bar. New brand/progress are DOM.
+    artwork = Image.open(ROOT / "public" / "splash-v1.8.jpg").convert("RGB")
+    w, h = artwork.size
+    artwork.crop((0, round(h * .155), w, round(h * .884))).save(out / "splash-art.jpg", quality=94, optimize=True)
 
 def android():
     res = ROOT / "android" / "app" / "src" / "main" / "res"

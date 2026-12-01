@@ -4270,6 +4270,41 @@ html:has(.coach-workout-screen),.app-shell-dark>.sub-screen.coach-workout-screen
 .gym-template-dialog div{display:flex;justify-content:flex-end;gap:8px}
 .gym-repeat-button{margin:8px 0}
 
+
+/* Forma 2.5 — preserve nav height; reserve the notification row independently
+   of the compact wordmark and the season-score column. */
+.home-topbar{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(112px,154px);align-items:start;gap:6px 8px}
+.home-topbar .home-notifications-wide{grid-column:1/-1;display:flex;justify-content:flex-start;align-items:center;min-height:36px;margin:0;padding:2px 3px 1px;flex-shrink:0}
+.home-topbar .home-notifications-wide button{width:36px;height:36px;flex:0 0 36px;color:#eef6ff}
+.home-topbar .admin-bell svg{width:23px;height:23px;display:block}
+.home-topbar .home-brand-block{min-width:0;width:100%}
+.home-topbar .score-wrap{min-width:0!important;width:100%!important;max-width:none!important}
+.home-topbar .brand-admin-row{display:block;min-width:0}
+.home-topbar .home-notifications-wide .logo-lockup{margin-right:auto;min-width:0}
+.home-topbar .home-profile-link{margin-top:0}
+.home-topbar .logo-lockup.compact{gap:7px;font-size:clamp(20px,6.1vw,30px);white-space:nowrap;letter-spacing:-.04em}
+.home-topbar .logo-lockup.compact .brand-app-icon{width:36px;height:36px;flex-shrink:0}
+.home-topbar .season-motto{white-space:normal}
+.home-quick-row .home-month-workouts{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;padding:7px 10px;border-radius:16px;border:1px solid var(--season-border);background:var(--season-panel);color:#eef6ff}
+.home-month-workouts>span:last-child{min-width:0}
+.home-month-glyph{font-size:23px;color:var(--season-bright);flex:0 0 auto}
+.home-month-workouts small,.home-month-workouts strong,.home-month-workouts em{display:block}
+.home-month-workouts small{font-size:10px;font-weight:650;line-height:1.2}
+.home-month-workouts strong{font-size:20px;line-height:1.1}
+.home-month-workouts em{font-size:9px;color:var(--season-muted);font-style:normal;text-transform:capitalize}
+.bottom-nav.six button{box-sizing:border-box;min-width:0;max-width:100%;font-size:clamp(9px,2.4vw,12px)!important;font-weight:650;line-height:1.15;color:#d0dbe7;padding:2px 1px!important;display:grid;grid-template-rows:24px minmax(22px,auto);align-items:start;justify-items:center;gap:2px}
+.bottom-nav.six .nav-icon{font-size:22px!important;line-height:24px}
+.bottom-nav.six .nav-label{display:block;max-width:100%;text-align:center;overflow-wrap:anywhere;white-space:normal;line-height:1.12}
+.bottom-nav.six button.active{color:var(--season-bright,#f2f6ff)}
+.splash-v18 .splash-v18-art{position:absolute;inset:15% 0 8%;overflow:hidden}
+.splash-v18 .splash-v18-art .splash-v18-image{object-fit:cover;object-position:center 42%}
+.splash-v18 .splash-current-brand{position:absolute;z-index:2;top:max(2%,env(safe-area-inset-top));left:5%;right:5%;height:13%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;text-align:center}
+.splash-v18 .splash-current-brand img{display:block;width:auto;height:min(9vh,84px);aspect-ratio:1;object-fit:contain;border-radius:12px}
+.splash-v18 .splash-current-brand p{margin:0;color:#f5f5f7;font-size:clamp(11px,3.8vw,20px);line-height:1.2;font-weight:750}
+.splash-v18 .splash-v18-track>i{background:linear-gradient(90deg,#b9c9de,#edf4fa);box-shadow:none}
+.splash-v18 .splash-v18-progress{bottom:max(4%,calc(env(safe-area-inset-bottom) + 10px))}
+@media(max-width:350px){.home-topbar{grid-template-columns:minmax(0,1fr) minmax(100px,128px)}.home-month-workouts{padding:5px 6px}.home-month-glyph{font-size:18px}.bottom-nav.six button{font-size:9px!important}}
+
 /* Forma 2.1 — winter treatment (owner request, 3 Nov 2026).
    Winter must contain no orange: white snowflakes instead of leaves, icy panels, gentle snowfall.
    Part 1 is handcrafted (mirrors the autumn reference treatment). Part 2 is a generated winter

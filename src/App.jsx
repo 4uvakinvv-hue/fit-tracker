@@ -23,6 +23,7 @@ import { sanitizeGpsPoints } from './gps-protection.js';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import {visibleRatedMembers,countUnread,newAdminNotifications,notificationId} from './admin-notifications.js';
+import {seriesTimeline} from './series-cycle.js';
 import { Share } from '@capacitor/share';
 import gymPhoto from './assets/activities/gym.webp';
 import outdoorPhoto from './assets/activities/outdoor.webp';
@@ -40,7 +41,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -177,31 +178,8 @@ function ratingActiveDates(sessions,dailySteps=[],expeditionDays=[]){
 }
 function streakState(sessions,dailySteps=[],expeditionDays=[],asOfKey=localDateKey()){
   const season=seasonMeta(dateFromKey(asOfKey));
-  const dates=ratingActiveDates(sessions,dailySteps,expeditionDays).filter(d=>d>=season.start&&d<=asOfKey);
-  let streak=0,closedSeries=0,prevCounted=null,recoveryDate=null,lastClosureDate=null;
-  for(const date of dates){
-    if(recoveryDate&&date===recoveryDate){
-      recoveryDate=null;prevCounted=null;streak=0;
-      continue;
-    }
-    if(recoveryDate&&date>recoveryDate){
-      recoveryDate=null;prevCounted=null;streak=0;
-    }
-    if(prevCounted&&daysBetween(prevCounted,date)===1)streak+=1;
-    else streak=1;
-    prevCounted=date;
-    if(streak===6){
-      closedSeries+=1;lastClosureDate=date;
-      recoveryDate=localDateKey(addDays(dateFromKey(date),1));
-      prevCounted=null;streak=0;
-    }
-  }
-  const isRecovery=!!lastClosureDate&&localDateKey(addDays(dateFromKey(lastClosureDate),1))===asOfKey;
-  const latest=dates[dates.length-1]||null;
-  let day=lastClosureDate===asOfKey?6:streak;
-  if(isRecovery)day=0;
-  else if(latest&&daysBetween(latest,asOfKey)>1)day=0;
-  return {day,closedSeries,isRecovery,lastClosureDate,activeToday:dates.includes(asOfKey)};
+  const dates=ratingActiveDates(sessions,dailySteps,expeditionDays);
+  return seriesTimeline(dates,{start:season.start,end:asOfKey});
 }
 function currentStreakLength(sessions,dailySteps=[],expeditionDays=[]){return streakState(sessions,dailySteps,expeditionDays).day;}
 function gpsBonusForSession(s){
@@ -565,6 +543,7 @@ function pointEvents(sessions,dailySteps=[],expeditionDays=[]){
   dailySteps.filter(x=>x.date>=season.start&&x.date<=season.end&&Number(x.steps||0)>=15000).forEach(x=>day(x.date));
   expeditionDays.filter(x=>x.verified!==false&&x.event_date>=season.start&&x.event_date<=season.end).forEach(x=>day(x.event_date));
   const ordered=[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date)),events=[];
+  const cycleByDate=new Map(seriesTimeline(ratingActiveDates(sessions,dailySteps,expeditionDays),{start:season.start,end:localDateKey()}).timeline.map(entry=>[entry.date,entry]));
   let streak=0,closed=0,prevCounted=null,recoveryDate=null,penaltyAnchor=null,sportBalance=0;
   for(const d of ordered){
     let recoveryActivity=false;
@@ -579,6 +558,8 @@ function pointEvents(sessions,dailySteps=[],expeditionDays=[]){
       if(prevCounted&&daysBetween(prevCounted,d.date)===1)streak+=1;else streak=1;
       prevCounted=d.date;penaltyAnchor=d.date;
     }
+    const cycle=cycleByDate.get(d.date);
+    if(cycle){streak=cycle.day;recoveryActivity=cycle.isRecovery;}
     let streakBonus=recoveryActivity?0:Math.max(streak-1,0);
     const delta=5+streakBonus+d.gpsBonus;sportBalance+=delta;
     const reasons=['Активный день: +5'];
@@ -594,7 +575,7 @@ function pointEvents(sessions,dailySteps=[],expeditionDays=[]){
 }
 function scoreHint(sessions,dailySteps=[],expeditionDays=[]){
   const state=streakState(sessions,dailySteps,expeditionDays);
-  if(state.isRecovery)return 'Серия №'+state.closedSeries+' закрыта · сегодня восстановление';
+  if(state.isRecovery)return 'Серия закрыта · сегодня восстановление';
   const dates=ratingActiveDates(sessions,dailySteps,expeditionDays);if(!dates.length)return 'Первый активный день даст +5 баллов';
   const latest=dates[dates.length-1],gap=daysBetween(latest,localDateKey());
   if(gap===0&&state.day)return 'Серия: день '+state.day+' из 6 · сегодня уже в зачёте';
@@ -637,8 +618,9 @@ function Brand({compact=false}){
 function SplashScreen({progress=8,stage='Запуск приложения'}){
   const value=Math.max(0,Math.min(100,Math.round(Number(progress)||0)));
   return <main className="splash-screen splash-v18">
-    <img className="splash-v18-image" src={`${import.meta.env.BASE_URL}splash-v1.8.jpg`} alt="Форма"/>
+    <div className="splash-v18-art"><img className="splash-v18-image" src={`${import.meta.env.BASE_URL}icons/splash-art.jpg`} alt=""/></div>
     <div className="splash-v18-overlay"/>
+    <header className="splash-current-brand"><img src={`${import.meta.env.BASE_URL}icons/forma-192.png`} alt="FORMA"/><p>Стань человеком, которым обещал себе стать.</p></header>
     <div className="splash-v18-progress">
       <div className="splash-v18-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={value}><i style={{width:value+'%'}}/></div>
       <strong>{stage}</strong>
@@ -1131,9 +1113,9 @@ export default function App(){
     return ()=>{active=false;window.removeEventListener('focus',refresh);};
   },[booting,loading,isBoss,authSession?.user?.id]);
 
-  async function toggleAdminWebPush(){
+  async function toggleAdminWebPush(testOnly=false){
     if(!webPushSupported())return await requestDeviceNotificationPermission()?'Локальные уведомления разрешены. Для фоновых открой FORMA в Chrome.':'Разрешите уведомления в настройках устройства';
-    if(adminWebPushRef.current){
+    if(adminWebPushRef.current&&!testOnly){
       await disableAdminWebPush();adminWebPushRef.current=false;setAdminWebPushActive(false);return 'Фоновые уведомления отключены';
     }
     const result=await enableAdminWebPush(authSession.user.id);
@@ -1786,12 +1768,13 @@ export default function App(){
   </div>;
 }
 
+function BellGlyph(){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>;}
 function BottomNav({screen,onNavigate}){
   const homeScreens=['add-training','gym','gym-history','outdoor','bike','workout','workout-history','combat','combat-history','hike','hike-history','crossfit','why'];
   const active=homeScreens.includes(screen)?'home':(screen==='history'||screen.startsWith('history-')||screen==='steps-history'?'':screen);
   const items=[['home','⌂','Главная'],['feed','◉','Лента'],['challenges','◇','Челленджи'],['stats','▤','Статистика'],['members','♟','Участники'],['about','ⓘ','О приложении']];
   return <nav className="bottom-nav six forma-main-nav">
-    {items.map(([key,icon,label])=><button key={key} className={active===key?'active':''} onClick={()=>onNavigate(key)}><span className="nav-icon">{icon}</span>{label}</button>)}
+    {items.map(([key,icon,label])=><button key={key} className={active===key?'active':''} onClick={()=>onNavigate(key)}><span className="nav-icon" aria-hidden="true">{icon}</span><span className="nav-label">{label}</span></button>)}
   </nav>;
 }
 
@@ -1808,22 +1791,21 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
   const seasonProgress=Math.max(0,Math.min(100,(season.day/season.total)*100));
   const streakInfo=streakState(sessions,dailySteps,expeditionDays);
   const streak=streakInfo.day;
+  const monthWorkouts=sessions.filter(s=>isQualifyingSession(s)&&s.date.slice(0,7)===todayKey.slice(0,7)).length;
   const stepHistory=[...(dailySteps||[])].filter(x=>x.date<=todayKey).sort((a,b)=>b.date.localeCompare(a.date));
   const stepAverageSource=stepHistory.length>=30?stepHistory.slice(0,30):stepHistory;
   const averageSteps30=stepAverageSource.length?Math.round(stepAverageSource.reduce((sum,x)=>sum+Number(x.steps||0),0)/stepAverageSource.length):0;
 
   return <main className="main-screen home-no-scroll">
     <header className="topbar home-topbar">
+      <div className="home-notification-actions home-notifications-wide">
+        <Brand compact/>
+        <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>
+        {isBoss&&<button type="button" className="admin-bell" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}} aria-label="Личные уведомления">
+          <BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}
+        </button>}
+      </div>
       <div className="home-brand-block">
-        <div className="brand-admin-row">
-          <Brand compact/>
-          <div className="home-notification-actions">
-            <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>
-            {isBoss&&<button className="admin-bell" onClick={async()=>{setNotificationsOpen(true);await onMarkNotificationsRead();}} aria-label="Уведомления администратора">
-              <span>🔔</span>{unreadNotifications>0&&<b>{unreadNotifications}</b>}
-            </button>}
-          </div>
-        </div>
         <button type="button" className="home-profile-link" onClick={onOpenProfile} aria-label="Мой профиль и настройки">
           <ProfileAvatar person={profile} className="home-profile-avatar"/>
           <span className="home-profile-copy"><small>Мой профиль</small><strong>{profile?.name||'Пользователь'}</strong></span>
@@ -1860,6 +1842,10 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
 
 
     <div className="home-quick-row">
+      <section className="home-month-workouts" aria-label="Тренировки за месяц">
+        <span className="home-month-glyph" aria-hidden="true">▥</span>
+        <span><small>Тренировки за месяц</small><strong>{monthWorkouts}</strong><em>{formatDate(todayKey,{month:'long'})}</em></span>
+      </section>
       <button
         className={`today-steps-chip ${stepsStatus}`}
         onClick={['permission','error'].includes(stepsStatus)?onEnableSteps:onOpenSteps}
@@ -1907,7 +1893,10 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
         {!adminNotifications.length&&<div className="empty-state compact-empty">Новых событий пока нет.</div>}
         <button className="secondary-dark" onClick={()=>{setNotificationsOpen(false);onTrainer();}}>Заявки и доступ к тренеру</button>
         <button className="secondary-dark" disabled={adminPushBusy} onClick={async()=>{setAdminPushBusy(true);setAdminPermission('');try{setAdminPermission(await onToggleAdminWebPush());}catch{setAdminPermission('Не удалось подключить фоновые уведомления. Открой FORMA в Chrome на Android и разреши уведомления.');}finally{setAdminPushBusy(false);}}}>{adminPushBusy?'Подключение…':adminWebPushActive?'Отключить фоновые уведомления':'Включить фоновые уведомления'}</button>
-        {adminWebPushActive&&<small role="status">Web Push подключён к этой сессии браузера</small>}
+        {adminWebPushActive&&<>
+          <small role="status">Web Push подключён к этой сессии браузера</small>
+          <button type="button" className="secondary-dark" disabled={adminPushBusy} onClick={async()=>{setAdminPushBusy(true);setAdminPermission('');try{setAdminPermission(await onToggleAdminWebPush(true));}catch{setAdminPermission('Не удалось отправить тестовое уведомление.');}finally{setAdminPushBusy(false);}}}>Отправить тестовый push</button>
+        </>}
         {adminPermission&&<small role="status">{adminPermission}</small>}
         <div className="admin-notification-list">
           {adminNotifications.map(n=><article key={n.id} className={!n.read_at?'unread':''}>
@@ -1937,10 +1926,10 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
 
 function StreakStrip({streak=0,state=null}){
   if(state?.isRecovery){
-    return <section className="streak-recovery-card"><small>СЕРИЯ №{state.closedSeries} ЗАКРЫТА</small><strong>Отличная работа.</strong><p>Сегодня — восстановление. Отдыхай.</p></section>;
+    return <section className="streak-recovery-card"><small>{state.closedSeries?'СЕРИЯ №'+state.closedSeries+' ЗАКРЫТА':'СЕРИЯ ЗАКРЫТА'}</small><strong>Отличная работа.</strong><p>Сегодня — восстановление. Отдыхай.</p></section>;
   }
   const filled=Math.min(Math.max(Number(streak)||0,0),6);
-  return <section className="streak-strip"><div className="streak-caption"><strong>Серия</strong><span>{streak?streak+' из 6':'начни сегодня'}</span></div><div className="streak-dots">{[0,1,2,3,4,5].map(i=><div className="streak-step" key={i}><span className={i<filled?'filled':''}>{i<filled?'✓':''}</span><small>{i===0?'старт':'+'+i}</small></div>)}</div></section>;
+  return <section className="streak-strip"><div className="streak-caption"><strong>Серия</strong><span>{streak?(state?.activeToday?streak+' из 6':'Сегодня день '+Math.min(streak+1,6)+' из 6'):'начни сегодня'}</span></div><div className="streak-dots">{[0,1,2,3,4,5].map(i=><div className="streak-step" key={i}><span className={i<filled?'filled':''}>{i<filled?'✓':''}</span><small>{i===0?'старт':'+'+i}</small></div>)}</div></section>;
 }
 function WhyScreen({onBack}){
   return <main className="sub-screen why-screen">
@@ -3143,7 +3132,7 @@ function Members({members,profile,previousTop5}){
       </div>
     </section>
 
-    <p className="inactive-rule">Аккаунты не удаляются. Если 45 дней нет активного дня, спортивная часть рейтинга становится 0. 15 000+ шагов считаются активным днём. Персональные штрафы могут уменьшать итоговый балл ниже нуля.</p>
+    <p className="inactive-rule">Участники с нулевым рейтингом скрыты из списка. Общий счётчик включает всех участников. 15 000+ шагов считаются активным днём. Персональные штрафы могут уменьшать итоговый балл ниже нуля.</p>
   </main>;
 }
 
@@ -3348,7 +3337,7 @@ function MembersV17({members,profile,previousTop5}){
   }
 
   return <main className="tab-screen members-screen members-v17">
-    <div className="members-head"><div><p className="eyebrow-dark">Рейтинг</p><h1>Участники</h1></div><strong>{visibleMembers.length}</strong></div>
+    <div className="members-head"><div><p className="eyebrow-dark">Рейтинг</p><h1>Участники</h1></div><strong>{members.length}</strong></div>
     <section className="season-card"><strong>Сезон {season.name}</strong><span>День {season.day} из {season.total}</span></section>
     <p className="members-caption">Нажми на участника, чтобы увидеть его последние 10 начислений баллов.</p>
     <div className="leaderboard-scroll" ref={leaderboardRef}><div className="leaderboard">{!visibleMembers.length&&<div className="empty-state compact-empty">Участников с ненулевым рейтингом пока нет.</div>}{visibleMembers.map(m=><div className="leader-item-v17" key={m.id}>
