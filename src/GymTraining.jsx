@@ -4,13 +4,13 @@ import BrandWordmark from './BrandWordmark.jsx';
 import GymResultFields,{GymApproachToggle} from './GymResultFields.jsx';
 import {exerciseTechnique} from './exercise-technique.js';
 import {supersetGroup,restCue} from './coach-presentation.js';
-import {supabase} from './supabase.js';
+import {cachedCoachBundle,fetchCoachBundle} from './coach-offline.js';
 import {bodyweightMode} from './coach-volume.js';
 import {GROUPS,normalizedRows,manualDraft,writeDraft,normalizeResults,validateResults,tonnage,todayMoscow,workoutBlocks,setManualGroup} from './gym-drafts.js';
 function selection(user){try{return JSON.parse(localStorage.getItem(`forma:gym-selection:${user}`))||{};}catch{return {};}}
 export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate,onApplySplit,onBack,onHistory,onSave,onTrainerRequest,onTrainerWorkout}){
  const [group,setGroup]=useState(()=>GROUPS.some(g=>g.id===selection(userId).group)?selection(userId).group:'chest');
- const [coachAccess,setCoachAccess]=useState('checking');
+ const [coachAccess,setCoachAccess]=useState(()=>cachedCoachBundle(userId)?.access?'cached':'checking');
  const [coachMessage,setCoachMessage]=useState('');
  const [expanded,setExpanded]=useState(false);
  const template=gymTemplates[group];
@@ -29,14 +29,32 @@ export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate
  const [error,setError]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState(entry.draft?'Черновик восстановлен':'Изменения сохраняются автоматически');
  const current=useRef(entry),savingRef=useRef(false);
  const extraNames=[...sessions.flatMap(s=>[...(s.baseRows||[]),...(s.extraRows||[])]),...Object.values(gymTemplates).flatMap(t=>[...(t.baseRows||[]),...(t.extraRows||[])])].map(r=>r.exercise).filter(Boolean);
- useEffect(()=>{let active=true;const check=async()=>{try{const {data,error}=await supabase.functions.invoke('trainer-access',{body:{action:'status'}});if(active)setCoachAccess(error?'error':data?.active?'active':'inactive');}catch{if(active)setCoachAccess('error');}};check();const onFocus=()=>check();window.addEventListener('focus',onFocus);return()=>{active=false;window.removeEventListener('focus',onFocus);};},[userId]);
- function openCoach(){if(coachAccess==='active'){setCoachMessage('');onTrainerWorkout();return;}if(coachAccess==='checking'||coachAccess==='error'){setCoachMessage('Не удалось проверить подписку. Проверь соединение и открой страницу ещё раз.');return;}setCoachMessage('Чтобы получить тренировку от тренера, оформите подписку через кнопку «Заказать тренера».');}
  useEffect(()=>{
+  let active=true;
+  const check=async()=>{
+   const cache=cachedCoachBundle(userId);
+   if(cache?.access&&active)setCoachAccess('cached');
+   if(navigator.onLine===false){if(active&&!cache?.access)setCoachAccess('error');return;}
+   try{const data=await fetchCoachBundle(userId);if(active)setCoachAccess(data.access?'active':'inactive');}
+   catch{if(active)setCoachAccess(cache?.access?'cached':'error');}
+  };
+  void check();window.addEventListener('online',check);window.addEventListener('focus',check);
+  return()=>{active=false;window.removeEventListener('online',check);window.removeEventListener('focus',check);};
+ },[userId]);
+ function openCoach(){if(['active','cached'].includes(coachAccess)||cachedCoachBundle(userId)?.access){setCoachMessage('');onTrainerWorkout();return;}
+  if(coachAccess==='checking'||coachAccess==='error'){setCoachMessage('Для первой загрузки плана нужен интернет. Скачанный план будет доступен без сети.');return;}
+  setCoachMessage('Чтобы получить тренировку от тренера, оформите подписку через кнопку «Заказать тренера».');
+ }
+ const loadedGroup=useRef(group);
+ useEffect(()=>{
+  if(loadedGroup.current===group&&(current.current.draft||document.activeElement?.closest?.('.gym-exercise-list')))return;
+  loadedGroup.current=group;
   const next=load();
   current.current=next;
   setEntry(next);setError('');
   setNotice(next.draft?'Черновик восстановлен':'Изменения сохраняются автоматически');
  },[group,template]);
+
  function update(kind,index,field,value){
   if(savingRef.current)return;
   const previous=current.current.data;
@@ -79,7 +97,7 @@ export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate
  const overflowRows=blocks.slice(8).flat();
  const total=Math.round(tonnage([...data.baseRows,...data.extraRows])).toLocaleString('ru-RU');
  return <main className="sub-screen gym-screen"><BrandWordmark/><div className="screen-back-row"><button className="back-button" onClick={onBack}>‹</button><strong>Тренировка</strong></div>
-  <section className="gym-coach-top" style={{display:'grid',gap:8,margin:'12px 0 18px'}}><button type="button" className="gradient-button coach-workout-entry" style={{width:'100%',minHeight:52,fontSize:16,fontWeight:800}} onClick={openCoach}>Тренировка от тренера <b>›</b></button>{coachAccess==='active'&&<small>Подписка активна — твой индивидуальный план доступен</small>}{coachAccess==='checking'&&<small>Проверяем доступ к тренеру…</small>}{coachMessage&&<p role="status" className="soft-text">{coachMessage}</p>}</section>
+  <section className="gym-coach-top" style={{display:'grid',gap:8,margin:'12px 0 18px'}}><button type="button" className="gradient-button coach-workout-entry" style={{width:'100%',minHeight:52,fontSize:16,fontWeight:800}} onClick={openCoach}>Тренировка от тренера <b>›</b></button>{coachAccess==='active'&&<small>Подписка активна — твой индивидуальный план доступен</small>}{coachAccess==='cached'&&<small>Последний загруженный план доступен без сети</small>}{coachAccess==='checking'&&<small>Проверяем доступ к тренеру…</small>}{coachMessage&&<p role="status" className="soft-text">{coachMessage}</p>}</section>
   <p className="gym-draft-status" role="status">{notice}. В историю попадёт только после сохранения тренировки.</p>
   <div className="gym-monthly-buttons">
    <button type="button" className="secondary-dark" disabled={saving} onClick={()=>onApplySplit(2)}>Сплит месяца · 2 дня</button>

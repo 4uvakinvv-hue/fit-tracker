@@ -21,7 +21,7 @@ export default function GymResultFields({row,expanded,onExpand,onChange,disabled
    {approaches.map((approach,index)=><div className="gym-approach" key={index}>
     <span>№ {index+1}</span>
     {[['reps','повт.'],['weight',perHand&&mode==='external'?'кг на руку':weight+' · кг']].map(([field,label])=>
-     <label key={field}>{label}<input inputMode="decimal" aria-label={`${row.exercise}: подход ${index+1}, ${label}`}
+     <label key={field}>{label}<input type="text" inputMode="decimal" autoComplete="off" className="gym-editable-number" aria-label={`${row.exercise}: подход ${index+1}, ${label}`}
       value={approach[field]??''} disabled={disabled} onChange={event=>setApproaches(approaches.map((item,i)=>i===index?{...item,[field]:event.target.value}:item))}/></label>)}
     <button type="button" aria-label={`Удалить подход ${index+1}`} disabled={disabled}
      onClick={()=>setApproaches(approaches.filter((_,i)=>i!==index))}>−</button>
@@ -42,7 +42,7 @@ export default function GymResultFields({row,expanded,onExpand,onChange,disabled
  return <div className="gym-metrics">
   {fields.map(([field,label,accessibleLabel])=><label key={field} className="gym-metric">
    <span>{label}</span>
-   <input aria-label={`${row.exercise}: ${accessibleLabel}`} inputMode={field==='sets'?'numeric':'decimal'}
+   <input type="text" autoComplete="off" className="gym-editable-number" aria-label={`${row.exercise}: ${accessibleLabel}`} inputMode={field==='sets'?'numeric':'decimal'}
     value={row[field]??''} disabled={disabled} onChange={event=>onChange(field,event.target.value)} placeholder="—"/>
   </label>)}
  </div>;

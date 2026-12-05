@@ -38,3 +38,10 @@
 /* Same seasonal mark in the existing brand positions, without adding headers to other screens. */
 .gym-wordmark.why-kicker{justify-content:flex-start;margin:0 0 8px}
 .gym-wordmark.about-wordmark{justify-content:flex-start}
+
+/* Keep native input hit targets and caret stable while editing. */
+.gym-editable-number{position:relative;z-index:1;pointer-events:auto!important;user-select:text!important;-webkit-user-select:text!important;touch-action:manipulation;caret-color:#fff;box-sizing:border-box}
+.gym-editable-number:focus{outline:2px solid var(--season-bright,#b9edff);outline-offset:-2px}
+.gym-metric span{z-index:2;pointer-events:none}
+html:has(.coach-workout-screen input:focus),html:has(.coach-workout-screen textarea:focus),.app-shell-dark>.sub-screen.coach-workout-screen:focus-within{scroll-snap-type:none!important}
+.offline-sync-notice{display:block;width:100%;margin:4px 0;padding:7px 8px;border:1px solid var(--season-border);border-radius:8px;color:var(--season-bright);background:var(--season-panel);font-size:11px;line-height:1.2;text-align:center;flex:0 0 auto}
