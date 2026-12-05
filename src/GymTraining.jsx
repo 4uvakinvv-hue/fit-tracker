@@ -78,7 +78,7 @@ export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate
   setGroup(id);
   setManualGroup(localStorage,userId,id);
  }
- async function save(){if(savingRef.current)return;const snapshot=current.current.data,saveKey=current.current.key;const rows=[...snapshot.baseRows,...snapshot.extraRows];if(!rows.some(r=>r.exercise)){setError('Выбери хотя бы одно упражнение.');return;}if(workoutBlocks(rows).length>8){setError('Можно сохранить не более 8 блоков. Соседние упражнения суперсета считаются одним блоком.');return;}const invalid=validateResults(rows);if(invalid){setError(invalid);return;}if(rows.some(r=>r.exercise&&bodyweightMode(r.exercise)!=='external'&&!(Number(String(r.bodyWeight??'').replace(',','.'))>0))){setError('Укажи собственный вес для подтягиваний, брусьев и гравитрона.');return;}const executionDate=snapshot.executionDate??todayMoscow();savingRef.current=true;setSaving(true);setError('');try{
+ async function save(){if(savingRef.current)return;const snapshot=current.current.data,saveKey=current.current.key;const rows=[...snapshot.baseRows,...snapshot.extraRows];if(!rows.some(r=>r.exercise)){setError('Выбери хотя бы одно упражнение.');return;}if(workoutBlocks(rows).length>8){setError('Можно сохранить не более 8 блоков. Соседние упражнения суперсета считаются одним блоком.');return;}const invalid=validateResults(rows);if(invalid){setError(invalid);return;}const missingBodyWeight=rows.find(r=>r.exercise&&bodyweightMode(r.exercise)!=='external'&&!(Number(String(r.bodyWeight??'').replace(',','.'))>0));if(missingBodyWeight){setError(missingBodyWeight.exercise+': укажи собственный вес, кг.');return;}const executionDate=snapshot.executionDate??todayMoscow();savingRef.current=true;setSaving(true);setError('');try{
    // Persist the same ID before the first request, so a retry cannot duplicate a session.
    const keepTemplate=snapshot.keepTemplate??(Date.parse(template?.updatedAt)>Date.parse(snapshot.startedAt));
    const persisted={...snapshot,executionDate,keepTemplate};
@@ -110,10 +110,9 @@ export default function GymTraining({userId,sessions,gymTemplates,onSaveTemplate
   </div>
   <ExerciseBlock title="Тренировка целиком" rows={visibleRows} group="all" kind="baseRows" onChange={update} extraNames={extraNames} expanded={expanded} onExpand={()=>setExpanded(true)}/>
   {overflowRows.length>0&&<details className="forma-legacy-overflow"><summary>В шаблоне больше 8 блоков · открой, чтобы изменить состав</summary><ExerciseBlock title="Дополнительные упражнения старого шаблона" rows={overflowRows} group="all" kind="baseRows" onChange={update} extraNames={extraNames} expanded={expanded} onExpand={()=>setExpanded(true)}/></details>}
-  {error&&<p className="error-line" role="alert">{error}</p>}
   <div className="gym-coach-actions"><button className="gym-quiet-link" onClick={onTrainerRequest}>Заказать тренера</button></div>
   <button className="gym-history-link" onClick={onHistory}>Предыдущие тренировки<span>›</span></button>
-  <div className="gym-save-bar"><button className="gradient-button save-training gym-save-primary" onClick={save} disabled={saving}>{saving?'Сохраняем…':'Сохранить тренировку'}</button></div>
+  <div className="gym-save-bar">{error&&<p className="error-line workout-save-error" role="alert">{error}</p>}<button type="button" className="gradient-button save-training gym-save-primary" onClick={save} disabled={saving} aria-busy={saving}>{saving?'Сохраняем…':'Сохранить тренировку'}</button></div>
  </main>;
 }
 function ExerciseBlock({title,rows,group,kind,onChange,extraNames,expanded,onExpand}){

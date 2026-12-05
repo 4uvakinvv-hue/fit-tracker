@@ -41,10 +41,11 @@ export function normalizeResults(rows){
 export function validateResults(rows){
  for(const row of rows.filter(r=>r.exercise)){
   const sets=row.approaches?.length??numeric(row.sets);
-  if(!Number.isInteger(sets)||sets<1||sets>50)return 'Укажи число подходов от 1 до 50 для каждого упражнения.';
-  for(const {reps,weight} of row.approaches??[row]){
-   if(!Number.isFinite(numeric(reps))||numeric(reps)<1||numeric(reps)>200)return 'Укажи число повторений от 1 до 200 для каждого подхода.';
-   if(String(weight??'').trim()===''||!Number.isFinite(numeric(weight))||numeric(weight)<0)return 'Укажи вес для каждого подхода; для собственного веса можно 0.';
+  if(!Number.isInteger(sets)||sets<1||sets>50)return row.exercise+': укажи число подходов от 1 до 50.';
+  for(const [index,{reps,weight}] of (row.approaches??[row]).entries()){
+   const label=row.exercise+(row.approaches?' · подход '+(index+1):'')+': ';
+   if(!Number.isFinite(numeric(reps))||numeric(reps)<1||numeric(reps)>200)return label+'укажи число повторений от 1 до 200.';
+   if(String(weight??'').trim()===''||!Number.isFinite(numeric(weight))||numeric(weight)<0)return label+'укажи вес, кг (0 — если упражнение без дополнительного веса).';
   }
  }
  return null;

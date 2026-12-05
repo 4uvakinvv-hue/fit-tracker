@@ -261,3 +261,40 @@ test('coach opens cached plan without network, preserves focused weight and can 
   if(previous)Object.defineProperty(navigator,'onLine',previous);else delete navigator.onLine;
  }
 });
+
+test('manual invalid weight identifies the exercise beside Save and preserves draft',async()=>{
+ localStorage.clear();let saves=0;
+ await mount({...props,onSave:async()=>{saves++;}});
+ try{
+  const field=document.querySelector('input[aria-label="Жим штанги лёжа: вес"]');
+  await input(field,'');
+  await click(button('Сохранить тренировку'));
+  assert.equal(saves,0);
+  assert.match(document.querySelector('.gym-save-bar [role=alert]').textContent,/Жим штанги лёжа.*вес/);
+  await input(field,'42,5');
+  await click(button('Сохранить тренировку'));assert.equal(saves,1);
+ }finally{await unmount();}
+});
+test('cached coach Save remains functional and validation stays at footer',async()=>{
+ localStorage.clear();
+ const userId='save-footer-test',plan={id:'cached-plan',title:'План',exercises:[{exercise:'Жим лёжа',sets:3,reps:'8–10',weight:null}]};
+ localStorage.setItem('forma:offline:v1:'+userId+':coach',JSON.stringify({userId,access:true,latest:plan,previousPlan:null,completedIds:[]}));
+ const original=globalThis.fetch;
+ const previous=Object.getOwnPropertyDescriptor(navigator,'onLine');
+ Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+ globalThis.fetch=async()=>{throw Error('offline');};
+ let saved;
+ try{
+  root=createRoot(document.getElementById('root'));
+  await React.act(async()=>root.render(React.createElement(Coach,{userId,onClose(){},onSave:async payload=>{saved=payload;}})));
+  await click(button('Сохранить тренировку'));
+  assert.equal(saved,undefined);
+  assert.match(document.querySelector('.coach-save-footer [role=alert]').textContent,/Жим лёжа.*вес/);
+  await input(document.querySelector('input[aria-label="Жим лёжа: Вес, кг"]'),'40,5');
+  await click(button('Сохранить тренировку'));
+  assert.equal(saved.baseRows[0].weight,'40.5');
+ }finally{
+  await unmount();globalThis.fetch=original;
+  if(previous)Object.defineProperty(navigator,'onLine',previous);else delete navigator.onLine;
+ }
+});

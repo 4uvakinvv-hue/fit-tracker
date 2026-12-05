@@ -45,3 +45,10 @@
 .gym-metric span{z-index:2;pointer-events:none}
 html:has(.coach-workout-screen input:focus),html:has(.coach-workout-screen textarea:focus),.app-shell-dark>.sub-screen.coach-workout-screen:focus-within{scroll-snap-type:none!important}
 .offline-sync-notice{display:block;width:100%;margin:4px 0;padding:7px 8px;border:1px solid var(--season-border);border-radius:8px;color:var(--season-bright);background:var(--season-panel);font-size:11px;line-height:1.2;text-align:center;flex:0 0 auto}
+
+/* Save must remain tappable inside the scrolling gym screen, which already
+   reserves the bottom navigation. Keep validation visible at the action. */
+.gym-screen .gym-save-bar{bottom:0;z-index:5;pointer-events:auto}
+.gym-screen .gym-save-bar .gym-save-primary{display:flex;align-items:center;justify-content:center;touch-action:manipulation;pointer-events:auto}
+.coach-save-footer>.gradient-button{touch-action:manipulation;pointer-events:auto}
+.workout-save-error{margin:0 0 8px;padding:8px 10px;border:1px solid currentColor;border-radius:8px;line-height:1.35;overflow-wrap:anywhere;font-size:13px}
