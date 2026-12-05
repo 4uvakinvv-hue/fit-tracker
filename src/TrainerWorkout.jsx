@@ -44,7 +44,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
     setNotice(fromCache?'Новый план ещё не загружен. Подключись к интернету.':bundle.intake?.status==='review'?'Анкета получена. Тренировка требует дополнительной проверки.':bundle.intake?'Анкета получена. Следующая тренировка ещё готовится.':'');
    }else{
     const openId=current.current?.data?.planId;
-    const selected=[previousDraft,latest,previousPlan].find(p=>p&&p.id===(preferredPlanId.current||openId));
+    const selected=[previousDraft,latest,previousPlan].find(p=>p&&p.id===(preferredPlanId.current||openId)&&!completedIds.has(p.id));
     const next=selected??previousDraft??latest??previousPlan;
     // Do not unmount or reset a live editor when a background refresh finishes.
     if(!current.current||!openId||openId!==next.id){

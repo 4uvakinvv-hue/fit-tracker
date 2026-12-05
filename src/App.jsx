@@ -1044,8 +1044,8 @@ export default function App(){
     setDailySteps(cached?.dailySteps||[]);setExpeditionDays(cached?.expeditionDays||[]);
     setPendingCount(items.length);setSyncProblem('');setLoadError('');setLoading(false);
     setNetworkStatus(navigator.onLine===false?'offline':'checking');
-    setStepsStatus('web');setReadyUser(id);setBooting(false);
-    let active=true,running=false,lastCoach=0;
+    setStepsStatus(Capacitor.isNativePlatform()?'stale':'web');setReadyUser(id);setBooting(false);
+    let active=true,running=false,lastCoach=0,lastLoaded=0;
     async function refresh(full=false){
       if(!active||running||authRef.current?.user?.id!==id)return;
       if(navigator.onLine===false){setNetworkStatus('offline');return;}
@@ -1057,7 +1057,9 @@ export default function App(){
         }
         await syncGymOutbox(session);
         if(!active)return;
-        if(full)await loadData(true,session);
+        if(full||Date.now()-lastLoaded>=120000){
+          if(await loadData(true,session))lastLoaded=Date.now();
+        }
         if(!active)return;
         if(full&&Capacitor.isNativePlatform()){
           void (async()=>{
@@ -1082,7 +1084,7 @@ export default function App(){
   },[authSession?.user?.id,passwordRecovery]);
 
   useEffect(()=>{
-    if(booting||loading)return;
+    if(booting||loading||(authSession?.user&&(readyUser!==authSession.user.id||networkStatus!=='online')))return;
     const owner=isBoss?authSession?.user?.id:null;
     let active=true;
     adminWebPushRef.current=false;setAdminWebPushActive(false);
@@ -1095,7 +1097,7 @@ export default function App(){
     void refresh();
     window.addEventListener('focus',refresh);
     return ()=>{active=false;window.removeEventListener('focus',refresh);};
-  },[booting,loading,isBoss,authSession?.user?.id]);
+  },[booting,loading,isBoss,authSession?.user?.id,readyUser,networkStatus]);
 
   async function toggleAdminWebPush(testOnly=false){
     if(!webPushSupported())return await requestDeviceNotificationPermission()?'Локальные уведомления разрешены. Для фоновых открой FORMA в Chrome.':'Разрешите уведомления в настройках устройства';
@@ -1539,7 +1541,8 @@ export default function App(){
         ack:async(item,response)=>{
           if(item.kind==='session'){
             const saved=mapSession(response.row);
-            patchSnapshot(localStorage,id,before=>({sessions:[...(before.sessions||[]).filter(s=>s.id!==saved.id),saved],schedule:overlaySchedule(before.schedule||{},[item])}));
+            const cached=patchSnapshot(localStorage,id,before=>({sessions:[...(before.sessions||[]).filter(s=>s.id!==saved.id),saved],schedule:overlaySchedule(before.schedule||{},[item])}));
+            if(!cached)throw Error('Не удалось сохранить подтверждение синхронизации на устройстве');
             if(current())setSessions(prev=>overlaySessions(prev.filter(s=>s.id!==saved.id).concat(saved),queueItems(localStorage,id).filter(x=>x.id!==item.id),mapSession));
           }else{
             const rows=response.conflict?(response.remote||[]):response.rows;

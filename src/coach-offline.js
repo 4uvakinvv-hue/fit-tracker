@@ -1,12 +1,15 @@
 import {supabase} from './supabase.js';
 import {draftKey,readDraft} from './gym-drafts.js';
 import {recentResultsByExercise} from './coach-presentation.js';
-import {readCoachCache,writeCoachCache,clearCoachCache,pendingCoachIds} from './offline-store.js';
+import {readCoachCache,writeCoachCache,clearCoachCache,pendingCoachIds,readSnapshot} from './offline-store.js';
 const running=new Map();
+function localCompletedIds(storage,userId){
+ return [...pendingCoachIds(storage,userId),...(readSnapshot(storage,userId)?.sessions||[]).filter(s=>s.confirmed!==false&&s.coach_plan_id).map(s=>s.coach_plan_id)];
+}
 export function cachedCoachBundle(userId,storage=localStorage){
  const cached=readCoachCache(storage,userId);
  if(!cached?.access)return cached;
- return {...cached,completedIds:[...new Set([...(cached.completedIds||[]),...pendingCoachIds(storage,userId)])]};
+ return {...cached,completedIds:[...new Set([...(cached.completedIds||[]),...localCompletedIds(storage,userId)])]};
 }
 export function fetchCoachBundle(userId,storage=localStorage){
  if(running.has(userId))return running.get(userId);
@@ -40,7 +43,7 @@ export function fetchCoachBundle(userId,storage=localStorage){
    bundle={access:true,latest,previousPlan,completedIds:(completion.data||[]).map(r=>r.coach_plan_id),bodyWeight:profileResult.data?.body_weight_kg==null?'':String(profileResult.data.body_weight_kg),previousByExercise:recentResultsByExercise(historyResult.data,3)};
   }
   writeCoachCache(storage,userId,bundle);
-  return {...bundle,completedIds:[...new Set([...bundle.completedIds,...pendingCoachIds(storage,userId)])]};
+  return {...bundle,completedIds:[...new Set([...bundle.completedIds,...localCompletedIds(storage,userId)])]};
  })().finally(()=>running.delete(userId));
  running.set(userId,task);
  return task;

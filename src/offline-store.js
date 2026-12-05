@@ -77,7 +77,10 @@ export function overlaySchedule(server,items){
 }
 export async function drainOutbox(storage,user,{canContinue=()=>true,upload,ack}){
  let count=0;
- for(const item of queueItems(storage,user)){
+ const items=queueItems(storage,user);
+ // A template failure must not block submission of actual workout results.
+ const ordered=[...items.filter(x=>x.kind==='session'),...items.filter(x=>x.kind==='templates')];
+ for(const item of ordered){
   if(!canContinue())break;
   const result=await upload(item);
   if(!canContinue())break;

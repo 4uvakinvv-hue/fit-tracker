@@ -10,7 +10,7 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...new Set(APP_SHELL)])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
