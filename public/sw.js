@@ -1,10 +1,12 @@
-const CACHE = 'forma-web-v25';
+const CACHE = 'forma-web-v26-dev';
+const BUILD_ASSETS = /* BUILD_ASSETS */ [];
 const ROOT = self.registration.scope;
 const APP_SHELL = [
   ROOT,
   new URL('manifest.webmanifest', ROOT).href,
   ...['forma-32.png','forma-180.png','forma-192.png','forma-512.png','forma-maskable-512.png'].map(file=>new URL('icons/'+file,ROOT).href),
   new URL('icons/splash-art.jpg', ROOT).href,
+  ...BUILD_ASSETS.map(file=>new URL(file,ROOT).href),
 ];
 
 self.addEventListener('install', event => {
@@ -25,22 +27,16 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || !request.url.startsWith(ROOT) || request.headers.has('authorization')) return;
 
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    try {
-      const response = await fetch(request);
-      if (response.ok && response.type === 'basic') {
-        event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
-      }
-      return response;
-    } catch (error) {
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      if (request.mode === 'navigate') {
-        const shell = await cache.match(ROOT);
-        if (shell) return shell;
-      }
-      throw error;
+    const cache=await caches.open(CACHE);
+    if(request.mode==='navigate'){
+      const shell=await cache.match(new URL('index.html',ROOT).href)||await cache.match(ROOT);
+      if(shell)return shell;
     }
+    const cached=await cache.match(request);
+    if(cached)return cached;
+    const response=await fetch(request);
+    if(response.ok&&response.type==='basic'&&new URL(request.url).pathname.includes('/assets/'))await cache.put(request,response.clone()).catch(()=>{});
+    return response;
   })());
 });
 
