@@ -8,6 +8,7 @@ import GymResultFields,{GymApproachToggle} from './GymResultFields.jsx';
 import {cachedCoachBundle,fetchCoachBundle} from './coach-offline.js';
 export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
  const [plan,setPlan]=useState(null),[data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState(''),[completed,setCompleted]=useState(false);
+ const [saveError,setSaveError]=useState('');
  const [intakeNeeded,setIntakeNeeded]=useState(false),[reload,setReload]=useState(0);
  const [plans,setPlans]=useState(null),[expanded,setExpanded]=useState(false);
  const [bodyWeight,setBodyWeight]=useState(''),[previousByExercise,setPreviousByExercise]=useState({});
@@ -19,7 +20,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
   const draft=readDraft(localStorage,key);
   const next=restoreCoachDraft(draft,row);
   current.current={key,data:next};
-  setPlan(row);setData(next);setCompleted(isCompleted);
+  setPlan(row);setData(next);setCompleted(isCompleted);setSaveError('');
   setExpanded(next.baseRows.some(item=>Array.isArray(item.approaches)));
   setOpenComments({});setRecommendationsOpen(false);
   setNotice(draft&&!isCompleted?'Черновик восстановлен.':'Результаты сохраняются автоматически на этом устройстве.');
@@ -105,18 +106,19 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
  }
  function update(i,field,value){
   if(busy.current)return;
+  setSaveError('');
   persist({...current.current.data,baseRows:current.current.data.baseRows.map((row,index)=>index===i?{...row,[field]:value}:row)});
  }
  function updateWishes(value){persist({...current.current.data,wishes:value});}
 
  async function finish(){
-  if(busy.current||loading||completed)return;
+  if(busy.current||completed)return;
+  if(!plan||!current.current?.data){setSaveError('План ещё не загружен. Сначала открой тренировку.');return;}
   const snapshot=current.current.data;
   const invalid=validateResults(snapshot.baseRows);
-  if(invalid){setError(invalid);return;}
-  if(snapshot.baseRows.some(row=>bodyweightMode(row.exercise)!=='external'&&!(Number(String(row.bodyWeight||bodyWeight).replace(',','.'))>0))){
-   setError('Укажи собственный вес для подтягиваний, брусьев и гравитрона.');return;
-  }
+  if(invalid){setSaveError(invalid);return;}
+  const missingBodyWeight=snapshot.baseRows.find(row=>bodyweightMode(row.exercise)!=='external'&&!(Number(String(row.bodyWeight||bodyWeight).replace(',','.'))>0));
+  if(missingBodyWeight){setSaveError(missingBodyWeight.exercise+': укажи собственный вес, кг.');return;}
   const wishes=String(snapshot.wishes||'').trim();
   const baseRows=normalizeResults(snapshot.baseRows.map((row,index)=>({
    ...summarizeCoachResult(row),
@@ -124,7 +126,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
    ...(index===0?{userWishes:wishes}:{}),
   })));
   const date=snapshot.date??todayMoscow();
-  busy.current=true;setSaving(true);setError('');
+  busy.current=true;setSaving(true);setSaveError('');
   try{
    current.current={...current.current,data:{...snapshot,date}};
    writeDraft(localStorage,current.current.key,{...snapshot,date});
@@ -137,7 +139,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
     completedIds:new Set([...state.completedIds,plan.id]),
    }));
    setCompleted(true);setNotice('Тренировка сохранена на устройстве.');onSaved?.();
-  }catch(error){setError(error.message||'Не удалось сохранить. Черновик остаётся на устройстве.');}
+  }catch(error){setSaveError(error.message||'Не удалось сохранить. Черновик остаётся на устройстве.');}
   finally{busy.current=false;setSaving(false);}
  }
  const latest=plans?.latest;
@@ -189,7 +191,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
     </>}
    </article>;})}
    {!completed&&<section className="coach-wishes-box" style={{display:"grid",gap:8,margin:"16px 0",padding:14,border:"1px solid #cfd9dd",borderRadius:14}}><label htmlFor="coach-wishes-input">Пожелания к следующей тренировке</label><textarea id="coach-wishes-input" className="coach-wishes-input" style={{width:"100%",minHeight:90,boxSizing:"border-box",padding:10,borderRadius:10,fontSize:15,resize:"vertical"}} aria-label="Пожелания к следующей тренировке" value={data.wishes||''} disabled={locked} onChange={e=>updateWishes(e.target.value)} placeholder="Какие упражнения не понравились? Что хочется заменить или на какие мышцы сделать акцент?" maxLength={1500}/><small>Сохранится вместе с результатами. При отсутствии тревожных симптомов следующий план будет подготовлен автоматически; важные ограничения потребуют дополнительной проверки.</small></section>}
-   {!completed&&<div className="coach-save-footer"><button className="gradient-button" disabled={locked} onClick={finish}>{saving?'Сохраняем…':'Сохранить тренировку'}</button></div>}
+   {!completed&&<div className="coach-save-footer">{saveError&&<p className="error-line workout-save-error" role="alert">{saveError}</p>}<button type="button" className="gradient-button" disabled={saving} aria-busy={saving} onClick={finish}>{saving?'Сохраняем…':'Сохранить тренировку'}</button></div>}
   </>}
   {!plan&&!loading&&intakeNeeded&&<CoachIntake userId={userId} onReady={()=>{setIntakeNeeded(false);refresh();}}/>}
   {!plan&&!loading&&!!notice&&<p role="status">{notice}</p>}

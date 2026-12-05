@@ -1568,7 +1568,8 @@ export default function App(){
   }
 
   async function saveSession(payload){
-    if(isFuture(payload.date)){
+    if(payload.type==='gym'&&payload.date>todayMoscow())throw Error('Дата тренировки находится в будущем. Черновик сохранён.');
+    if(payload.type!=='gym'&&isFuture(payload.date)){
       await savePlan(payload.date,payload.type,payload.title||'','planned');
       setSelectedDateKey(payload.date);
       resetHome();
@@ -1594,7 +1595,7 @@ export default function App(){
       gym_group:payload.gymGroup||null,
       base_rows:payload.baseRows||null,
       extra_rows:payload.extraRows||null,
-      rating_eligible:payload.ratingEligible??(payload.type==='moto'?false:(payload.date===localDateKey())),
+      rating_eligible:payload.ratingEligible??(payload.type==='moto'?false:(payload.date===(payload.type==='gym'?todayMoscow():localDateKey()))),
       tracking_mode:payload.trackingMode||'manual',
       gps_verified:payload.gpsVerified===true,
       moving_duration:payload.movingDuration??null,
