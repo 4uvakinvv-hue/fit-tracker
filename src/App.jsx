@@ -44,7 +44,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -943,7 +943,7 @@ export default function App(){
     supabase.auth.getSession().then(({data,error})=>{
       if(!active)return;
       if(data?.session&&!authEventSeen)setSession(data.session);
-      else if(!error&&!readStoredSession(localStorage)&&!authRef.current)setSession(null);
+      else if(!authEventSeen&&!error&&!readStoredSession(localStorage))setSession(null);
       setBooting(false);
     }).catch(()=>{if(active)setBooting(false);});
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,next)=>{

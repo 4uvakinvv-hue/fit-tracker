@@ -52,3 +52,6 @@ The owner-only `admin-users` Edge Function validates the caller through Auth `/u
 - last sign-in time
 
 It can hard-delete another user through the Supabase Auth Admin API. The owner account cannot delete itself. Never expose the service-role key in the client.
+
+## Offline startup (2.6)
+The existing Supabase storage key is preserved. Read the stored SDK session to show only that account's local data while getSession/SDK refresh run independently. A timeout is not a sign-out; an actual SIGNED_OUT event clears the active view and cached coach access. Do not retain a second token copy or treat offline identity as remote auth. Reconnecting requests still use SDK credentials and server RLS. First login requires connectivity.
