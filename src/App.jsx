@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
 import BrandWordmark from './BrandWordmark.jsx';
+import {readStoredSession,readSnapshot,writeSnapshot,patchSnapshot,queueItems,enqueue,overlaySessions,overlayTemplates,overlaySchedule,drainOutbox,clearCoachCache} from './offline-store.js';
+import {fetchCoachBundle} from './coach-offline.js';
 import {webPushSupported,enableAdminWebPush,isAdminWebPushActive,disableAdminWebPush,clearOtherAdminWebPush} from './admin-web-push.js';
 import Challenges from './Challenges.jsx';
 import Forma100, {useForma100} from './Forma100.jsx';
@@ -42,7 +44,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -869,7 +871,13 @@ function PasswordRecoveryScreen({session,onComplete,onExpired}){
 }
 
 export default function App(){
-  const [authSession,setAuthSession]=useState(null);
+  const [authSession,setAuthSession]=useState(()=>isPasswordRecoveryUrl()?null:readStoredSession(localStorage));
+  const authRef=useRef(authSession);
+  const [readyUser,setReadyUser]=useState(null);
+  const [networkStatus,setNetworkStatus]=useState('checking');
+  const [pendingCount,setPendingCount]=useState(0);
+  const [syncProblem,setSyncProblem]=useState('');
+  const queueBusy=useRef(false),refreshSequence=useRef(0);
   const userId=authSession?.user.id;
   const [favoriteState,setFavoriteState]=useState(null);
   const favoriteIds=favoriteState?.userId===userId&&favoriteState ? favoriteState.ids : favoriteActivities(userId,localStorage);
@@ -916,7 +924,7 @@ export default function App(){
   const [draftDateKey,setDraftDateKey]=useState(localDateKey());
   const [loading,setLoading]=useState(false);
   const [loadError,setLoadError]=useState('');
-  const [booting,setBooting]=useState(true);
+  const [booting,setBooting]=useState(()=>!authSession);
   const [bootProgress,setBootProgress]=useState(8);
   const [bootStage,setBootStage]=useState('Запуск приложения');
   const bootStartedAt=useRef(Date.now());
@@ -924,44 +932,33 @@ export default function App(){
   const numberedSessions=useMemo(()=>withDynamicNumbers(sessions),[sessions]);
 
   useEffect(()=>{
-    let active=true;
-    let initialized=false;
-    const timeout=new Promise(resolve=>setTimeout(()=>resolve({data:{session:null}}),2600));
-    const finishAfterMinimum=()=>{
-      const wait=Math.max(0,2000-(Date.now()-bootStartedAt.current));
-      setTimeout(()=>{if(active)setBooting(false);},wait);
-    };
-
-    setBootProgress(12);setBootStage('Проверяем вход');
-    Promise.race([supabase.auth.getSession().catch(()=>({data:{session:null}})),timeout]).then(result=>{
+    let active=true,authEventSeen=false;
+    const setSession=next=>{
       if(!active)return;
-      initialized=true;
-      const next=result?.data?.session||null;
-      setBootProgress(next?28:100);
-      setBootStage(next?'Загружаем профиль':'Готово');
+      authRef.current=next;
       setAuthSession(next);
-      if(passwordRecovery){
-        setBootProgress(100);setBootStage('Восстановление доступа');finishAfterMinimum();
-      }else if(!next)finishAfterMinimum();
-    });
-
+    };
+    // Slow or retryable auth is not logout. Local session is only for local UI.
+    const timer=setTimeout(()=>{if(active)setBooting(false);},1500);
+    supabase.auth.getSession().then(({data,error})=>{
+      if(!active)return;
+      if(data?.session&&!authEventSeen)setSession(data.session);
+      else if(!authEventSeen&&!error&&!readStoredSession(localStorage))setSession(null);
+      setBooting(false);
+    }).catch(()=>{if(active)setBooting(false);});
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,next)=>{
       if(!active)return;
-      if(event==='PASSWORD_RECOVERY'){
-        setPasswordRecovery(true);
-        setAuthNotice('');
-        setBootProgress(100);setBootStage('Восстановление доступа');
-        finishAfterMinimum();
+      if(event==='PASSWORD_RECOVERY'){setPasswordRecovery(true);setAuthNotice('');}
+      if(next){authEventSeen=true;setSession(next);}
+      else if(event==='SIGNED_OUT'){
+        authEventSeen=true;
+        const old=authRef.current?.user?.id;
+        if(old)clearCoachCache(localStorage,old);
+        setSession(null);setReadyUser(null);setScreen('home');
       }
-      setAuthSession(next);
-      if(!next&&initialized&&event!=='PASSWORD_RECOVERY'){
-        setBootProgress(100);setBootStage('Готово');
-        const wait=Math.max(0,2000-(Date.now()-bootStartedAt.current));
-        setTimeout(()=>{if(active)setBooting(false);},wait);
-      }
+      setBooting(false);
     });
-
-    return ()=>{active=false;subscription.unsubscribe();};
+    return ()=>{active=false;clearTimeout(timer);subscription.unsubscribe();};
   },[]);
 
   useEffect(()=>{
@@ -984,41 +981,11 @@ export default function App(){
   },[]);
 
   useEffect(()=>{
-    let handle;
-    NativeApp.addListener('appStateChange',async({isActive})=>{
-      if(!isActive)return;
-
-      try{
-        const timeout=new Promise(resolve=>setTimeout(()=>resolve(null),5000));
-        const refreshed=await Promise.race([
-          supabase.auth.refreshSession().catch(()=>null),
-          timeout
-        ]);
-        const nextSession=refreshed?.data?.session;
-
-        if(nextSession){
-          setAuthSession(nextSession);
-          await loadData(true,nextSession);
-          await syncSteps(false,nextSession,{reason:'resume'});
-          await syncPendingFlaneuring(nextSession);
-          await syncPendingGpsSessions(nextSession);
-          return;
-        }
-
-        const {data}=await supabase.auth.getSession();
-        if(data?.session){
-          setAuthSession(data.session);
-          await loadData(true,data.session);
-          await syncSteps(false,data.session,{reason:'resume'});
-          await syncPendingFlaneuring(data.session);
-          await syncPendingGpsSessions(data.session);
-        }
-      }catch(err){
-        console.warn('Forma resume refresh failed',err);
-      }
-    }).then(h=>{handle=h;}).catch(()=>{});
-
-    return ()=>{handle?.remove?.();};
+    let handle,closed=false;
+    NativeApp.addListener('appStateChange',({isActive})=>{
+      if(isActive)window.dispatchEvent(new Event('forma-resume'));
+    }).then(h=>{if(closed)h.remove();else handle=h;}).catch(()=>{});
+    return ()=>{closed=true;handle?.remove?.();};
   },[]);
 
   useEffect(()=>{
@@ -1060,43 +1027,64 @@ export default function App(){
   },[authSession?.user?.id,passwordRecovery]);
 
   useEffect(()=>{
-    let active=true;
-    if(passwordRecovery){
-      setLoading(false);
-      return ()=>{active=false;};
+    if(passwordRecovery)return;
+    const id=authSession?.user?.id;
+    if(!id){
+      setReadyUser(null);setLoading(false);setProfile(null);setMembers([]);setPreviousTop5([]);
+      setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);setExpeditionDays([]);
+      setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);setPendingCount(0);
+      setStepsStatus('loading');setStepsDiagnostics(null);setLoadError('');return;
     }
-    if(authSession?.user){
-      setBooting(true);setBootProgress(34);setBootStage('Загружаем данные');
-      (async()=>{
-        const ok=await loadData(false,authSession,{onProgress:(p,label)=>{if(active){setBootProgress(p);setBootStage(label);}}});
-        if(!active)return;
-        if(!ok){
-          const wait=Math.max(0,2000-(Date.now()-bootStartedAt.current));
-          setTimeout(()=>{if(active)setBooting(false);},wait);
-          return;
+    const cached=readSnapshot(localStorage,id),items=queueItems(localStorage,id);
+    setProfile(cached?.profile||{id,name:authSession.user.user_metadata?.name||'Пользователь'});
+    setMembers([]);setPreviousTop5([]);setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
+    setSessions(overlaySessions(cached?.sessions||[],items,mapSession));
+    setSchedule(overlaySchedule(cached?.schedule||{},items));
+    setGymTemplates(overlayTemplates(cached?.templates||{},items));
+    setDailySteps(cached?.dailySteps||[]);setExpeditionDays(cached?.expeditionDays||[]);
+    setPendingCount(items.length);setSyncProblem('');setLoadError('');setLoading(false);
+    setNetworkStatus(navigator.onLine===false?'offline':'checking');
+    setStepsStatus(Capacitor.isNativePlatform()?'stale':'web');setReadyUser(id);setBooting(false);
+    let active=true,running=false,lastCoach=0,lastLoaded=0;
+    async function refresh(full=false){
+      if(!active||running||authRef.current?.user?.id!==id)return;
+      if(navigator.onLine===false){setNetworkStatus('offline');return;}
+      running=true;
+      try{
+        const session=authRef.current;
+        if(full||Date.now()-lastCoach>=60000){
+          lastCoach=Date.now();void fetchCoachBundle(id).catch(()=>{});
         }
-        setBootProgress(82);setBootStage('Синхронизируем шаги');
-        await syncSteps(false,authSession,{fullHistory:true,reason:'launch-backfill'});
+        await syncGymOutbox(session);
         if(!active)return;
-        await syncPendingFlaneuring(authSession);
+        if(full||Date.now()-lastLoaded>=120000){
+          if(await loadData(true,session))lastLoaded=Date.now();
+        }
         if(!active)return;
-        await syncPendingGpsSessions(authSession);
-        if(!active)return;
-        setBootProgress(100);setBootStage('Готово');
-        const wait=Math.max(0,2000-(Date.now()-bootStartedAt.current));
-        setTimeout(()=>{if(active)setBooting(false);},wait);
-      })();
-    }else{
-      setLoading(false);setProfile(null);setMembers([]);setPreviousTop5([]);
-      setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);
-      setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
-      setStepsStatus('loading');setStepsDiagnostics(null);
+        if(full&&Capacitor.isNativePlatform()){
+          void (async()=>{
+            if(!active)return;
+            await syncSteps(false,session,{fullHistory:true,reason:'launch-backfill'});
+            if(!active)return;
+            await syncPendingFlaneuring(session);
+            if(active)await syncPendingGpsSessions(session);
+          })().catch(()=>{});
+        }
+      }finally{running=false;}
     }
-    return ()=>{active=false;};
+    const reconnect=()=>{void refresh(true);};
+    const offline=()=>{if(active)setNetworkStatus('offline');};
+    const visible=()=>{if(document.visibilityState==='visible')reconnect();};
+    void refresh(true);
+    const timer=setInterval(()=>{void refresh(false);},20000);
+    window.addEventListener('online',reconnect);window.addEventListener('offline',offline);
+    window.addEventListener('focus',reconnect);window.addEventListener('forma-resume',reconnect);
+    document.addEventListener('visibilitychange',visible);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener('online',reconnect);window.removeEventListener('offline',offline);window.removeEventListener('focus',reconnect);window.removeEventListener('forma-resume',reconnect);document.removeEventListener('visibilitychange',visible);};
   },[authSession?.user?.id,passwordRecovery]);
 
   useEffect(()=>{
-    if(booting||loading)return;
+    if(booting||loading||(authSession?.user&&(readyUser!==authSession.user.id||networkStatus!=='online')))return;
     const owner=isBoss?authSession?.user?.id:null;
     let active=true;
     adminWebPushRef.current=false;setAdminWebPushActive(false);
@@ -1109,7 +1097,7 @@ export default function App(){
     void refresh();
     window.addEventListener('focus',refresh);
     return ()=>{active=false;window.removeEventListener('focus',refresh);};
-  },[booting,loading,isBoss,authSession?.user?.id]);
+  },[booting,loading,isBoss,authSession?.user?.id,readyUser,networkStatus]);
 
   async function toggleAdminWebPush(testOnly=false){
     if(!webPushSupported())return await requestDeviceNotificationPermission()?'Локальные уведомления разрешены. Для фоновых открой FORMA в Chrome.':'Разрешите уведомления в настройках устройства';
@@ -1348,11 +1336,10 @@ export default function App(){
 
   async function loadData(silent=false,sessionOverride=authSession,progress={}){
     if(!sessionOverride?.user)return;
-    if(!silent){
-      setLoading(true);
-      setLoadError('');
-    }
     const userId=sessionOverride.user.id;
+    const sequence=++refreshSequence.current;
+    const current=()=>authRef.current?.user?.id===userId&&sequence===refreshSequence.current;
+    if(navigator.onLine===false){if(current())setNetworkStatus('offline');return false;}
 
     try{
       progress.onProgress?.(44,'Подключаемся к базе');
@@ -1375,9 +1362,8 @@ export default function App(){
       const [profileRes,leaderRes,previousRes,sessionsRes,plansRes,templatesRes,stepsRes,expeditionRes,bossRes,notificationsRes,avatarsRes,memberLatestRes]=await Promise.race([queries,timeout]);
       progress.onProgress?.(68,'Собираем тренировки и статистику');
 
-      if(profileRes.error)throw profileRes.error;
-      if(leaderRes.error)throw leaderRes.error;
-      if(previousRes.error)throw previousRes.error;
+      if(!current())return false;
+      for(const result of [profileRes,leaderRes,previousRes,sessionsRes,plansRes,templatesRes,stepsRes,expeditionRes,bossRes])if(result.error)throw result.error;
 
       const avatarPaths=new Map((avatarsRes?.data||[]).map(a=>[a.user_id,a.avatar_path]));
       const recentActivities=new Map((memberLatestRes?.data||[]).map(a=>[a.user_id,a]));
@@ -1391,12 +1377,14 @@ export default function App(){
           last_activity_label:a?(activityMeta(a.activity_type)?.label||a.activity_type)+' · '+when:null};
       });
       const me=leaderboard.find(x=>x.id===userId);
-      if(profileRes.data)setProfile({...profileRes.data,avatar_path:avatarPaths.get(userId)||null,
-        avatar_url:publicAvatar(avatarPaths.get(userId)),points:me?.points||0,rank:me?.rank||null,seriesCount:Number(me?.series_count)||0});
+      const loadedProfile={...profileRes.data,avatar_path:avatarPaths.get(userId)||null,
+        avatar_url:publicAvatar(avatarPaths.get(userId)),points:me?.points||0,rank:me?.rank||null,seriesCount:Number(me?.series_count)||0};
+      setProfile(loadedProfile);
       setMembers(leaderboard);
       setPreviousTop5(previousRes.data||[]);
       const loadedSessions=(sessionsRes.data||[]).map(mapSession);
-      setSessions(loadedSessions);
+      const items=queueItems(localStorage,userId);
+      setSessions(overlaySessions(loadedSessions,items,mapSession));
 
       const plans={};
       (plansRes.data||[]).forEach(p=>{
@@ -1404,25 +1392,30 @@ export default function App(){
         const forcedStatus=completedOnDate?'completed':'planned';
         plans[p.date]={type:p.type,status:forcedStatus,customTitle:p.custom_title||'',updatedAt:p.updated_at};
       });
-      setSchedule(plans);
+      setSchedule(overlaySchedule(plans,items));
 
       const templates={};
       (templatesRes.data||[]).forEach(t=>{templates[t.gym_group]={baseRows:t.base_rows||[],extraRows:t.extra_rows||[],updatedAt:t.updated_at};});
-      setGymTemplates(templates);
-      setDailySteps((stepsRes.data||[]).map(x=>({date:x.date,steps:Number(x.steps)||0})));
-      setExpeditionDays((expeditionRes.data||[]).map(x=>({...x,distance:Number(x.distance)||0,pointCount:Number(x.point_count)||0})));
+      setGymTemplates(overlayTemplates(templates,items));
+      const loadedSteps=(stepsRes.data||[]).map(x=>({date:x.date,steps:Number(x.steps)||0}));
+      const loadedExpeditions=(expeditionRes.data||[]).map(x=>({...x,distance:Number(x.distance)||0,pointCount:Number(x.point_count)||0}));
+      setDailySteps(loadedSteps);setExpeditionDays(loadedExpeditions);
+      const cached=writeSnapshot(localStorage,userId,{profile:loadedProfile,sessions:loadedSessions,schedule:plans,templates,dailySteps:loadedSteps,expeditionDays:loadedExpeditions});
+      setPendingCount(items.length);setNetworkStatus('online');setLoadError('');
+      if(!cached)setSyncProblem('Не удалось обновить локальную копию истории. Проверь свободное место на устройстве.');
       const boss=!!bossRes.data;
       setIsBoss(boss);
       setAdminNotifications(boss?(notificationsRes.data||[]):[]);
-      if(boss){const {count,error}=await supabase.from('admin_notifications').select('id',{count:'exact',head:true}).eq('recipient_user_id',userId).is('read_at',null);setAdminUnreadCount(error?countUnread(notificationsRes.data||[]):Number(count)||0);}else setAdminUnreadCount(0);
+      if(boss){
+        setAdminUnreadCount(countUnread(notificationsRes.data||[]));
+        void (async()=>{const {count,error}=await supabase.from('admin_notifications').select('id',{count:'exact',head:true}).eq('recipient_user_id',userId).is('read_at',null);if(current()&&!error)setAdminUnreadCount(Number(count)||0);})().catch(()=>{});
+      }else setAdminUnreadCount(0);
       progress.onProgress?.(78,'Подготавливаем главный экран');
       return true;
     }catch(err){
       console.error('Forma load error',err);
-      if(!silent)setLoadError('Не удалось связаться с общей базой. Проверь интернет и нажми «Повторить».');
+      if(current()){setNetworkStatus('offline');setLoadError('');}
       return false;
-    }finally{
-      if(!silent)setLoading(false);
     }
   }
 
@@ -1508,6 +1501,72 @@ export default function App(){
     }
   }
 
+  async function syncGymOutbox(sessionOverride=authRef.current){
+    const id=sessionOverride?.user?.id;
+    if(!id||queueBusy.current||navigator.onLine===false||authRef.current?.user?.id!==id)return false;
+    if(!queueItems(localStorage,id).length)return true;
+    queueBusy.current=true;
+    const current=()=>authRef.current?.user?.id===id;
+    try{
+      const {data,error}=await supabase.auth.getSession();
+      if(error||data?.session?.user?.id!==id||!current())return false;
+      const result=await drainOutbox(localStorage,id,{
+        canContinue:current,
+        upload:async item=>{
+          if(item.kind==='templates'){
+            const groups=item.rows.map(r=>r.gym_group);
+            const {data:remote,error}=await supabase.from('gym_templates').select('gym_group,updated_at,base_rows,extra_rows').eq('user_id',id).in('gym_group',groups);
+            if(error)throw error;
+            if((remote||[]).some(r=>Date.parse(r.updated_at)>Date.parse(item.rows.find(x=>x.gym_group===r.gym_group)?.updated_at||0)))return {conflict:true,remote};
+            if(!current())throw Error('account_changed');
+            const {error:saveError}=await supabase.from('gym_templates').upsert(item.rows,{onConflict:'user_id,gym_group'});
+            if(saveError)throw saveError;
+            return {rows:item.rows};
+          }
+          const row=item.row;
+          if(row.user_id!==id)throw Error('account_changed');
+          const {error:insertError}=await supabase.from('sessions').insert(row);
+          if(insertError&&insertError.code!=='23505')throw insertError;
+          const {data:stored,error:lookupError}=await supabase.from('sessions').select('*').eq('id',row.id).eq('user_id',id).eq('date',row.date).maybeSingle();
+          if(lookupError||!stored)throw insertError||lookupError||Error('Не удалось подтвердить сохранение тренировки');
+          if(!current())throw Error('account_changed');
+          const {data:existingPlan,error:planError}=await supabase.from('plans').select('updated_at').eq('user_id',id).eq('date',row.date).maybeSingle();
+          if(planError)throw planError;
+          if(!existingPlan?.updated_at||Date.parse(existingPlan.updated_at)<=Date.parse(item.queuedAt)){
+            const {error:saveError}=await supabase.from('plans').upsert({user_id:id,date:row.date,type:row.type,custom_title:row.title,status:'completed',updated_at:item.queuedAt});
+            if(saveError)throw saveError;
+          }
+          return {row:stored};
+        },
+        ack:async(item,response)=>{
+          if(item.kind==='session'){
+            const saved=mapSession(response.row);
+            const cached=patchSnapshot(localStorage,id,before=>({sessions:[...(before.sessions||[]).filter(s=>s.id!==saved.id),saved],schedule:overlaySchedule(before.schedule||{},[item])}));
+            if(!cached)throw Error('Не удалось сохранить подтверждение синхронизации на устройстве');
+            if(current())setSessions(prev=>overlaySessions(prev.filter(s=>s.id!==saved.id).concat(saved),queueItems(localStorage,id).filter(x=>x.id!==item.id),mapSession));
+          }else{
+            const rows=response.conflict?(response.remote||[]):response.rows;
+            const update=Object.fromEntries(rows.map(r=>[r.gym_group,{baseRows:r.base_rows,extraRows:r.extra_rows,updatedAt:r.updated_at}]));
+            patchSnapshot(localStorage,id,before=>({templates:{...before.templates,...update}}));
+            if(current())setGymTemplates(prev=>overlayTemplates({...prev,...update},queueItems(localStorage,id).filter(x=>x.id!==item.id)));
+            if(response.conflict&&current())setSyncProblem('На другом устройстве есть более свежая программа. История тренировки сохранена, удалённый шаблон не перезаписан.');
+          }
+        }
+      });
+      if(current()){
+        setPendingCount(queueItems(localStorage,id).length);
+        if(result)await loadData(true,authRef.current);
+      }
+      return true;
+    }catch(error){
+      if(current()){
+        setPendingCount(queueItems(localStorage,id).length);
+        setSyncProblem('Синхронизация ожидается. Тренировки сохранены на устройстве.');
+      }
+      return false;
+    }finally{queueBusy.current=false;}
+  }
+
   async function saveSession(payload){
     if(isFuture(payload.date)){
       await savePlan(payload.date,payload.type,payload.title||'','planned');
@@ -1558,6 +1617,21 @@ export default function App(){
       confirmed:true,
     };
 
+    if(payload.type==='gym'){
+      const id=authRef.current?.user?.id;
+      if(!id||row.user_id!==id)throw Error('Нужно войти в FORMA.');
+      row.id=payload.draftId||crypto.randomUUID();
+      enqueue(localStorage,id,{id:row.id,kind:'session',row});
+      const items=queueItems(localStorage,id);
+      setSessions(prev=>overlaySessions(prev,items,mapSession));
+      setSchedule(prev=>overlaySchedule(prev,items));
+      setPendingCount(items.length);setSyncProblem('');
+      setSaveNotice('Тренировка сохранена на устройстве · ожидает синхронизации');
+      setTimeout(()=>setSaveNotice(''),3500);
+      setSelectedDateKey(payload.date);resetHome();
+      void syncGymOutbox(authRef.current);
+      return;
+    }
     const {error}=await supabase.from('sessions').insert(row);
     if(error){
       if(error.code==='23505'&&payload.draftId){
@@ -1606,6 +1680,7 @@ export default function App(){
   async function updateSession(id,patch={}){
     const target=sessions.find(s=>s.id===id);
     if(!target)throw new Error('Тренировка не найдена.');
+    if(target.pending_sync)throw new Error('Тренировка сохранена локально. Редактирование истории доступно после синхронизации.');
     if(!canEditSession(target))throw new Error('Редактирование доступно только 24 часа после сохранения.');
 
     const changes={
@@ -1628,6 +1703,7 @@ export default function App(){
   async function deleteSession(id){
     const target=sessions.find(s=>s.id===id);
     if(!target)return;
+    if(target.pending_sync)throw new Error('Дождись синхронизации перед удалением сохранённой тренировки.');
 
     const {error}=await supabase.from('sessions').delete().eq('id',id);
     if(error)throw error;
@@ -1651,10 +1727,13 @@ export default function App(){
     const rows=Object.entries(templates).map(([group,{baseRows,extraRows}])=>({
       user_id:authSession.user.id,gym_group:group,base_rows:baseRows,extra_rows:extraRows,updated_at:updatedAt
     }));
-    const {error}=await supabase.from('gym_templates').upsert(rows,{onConflict:'user_id,gym_group'});
-    if(error)throw error;
+    const id=authRef.current?.user?.id;
+    if(!id||rows.some(row=>row.user_id!==id))throw Error('Нужно войти в FORMA.');
+    enqueue(localStorage,id,{id:'templates-'+crypto.randomUUID(),kind:'templates',rows});
     const saved=Object.fromEntries(Object.entries(templates).map(([id,template])=>[id,{...template,updatedAt}]));
     setGymTemplates(current=>({...current,...saved}));
+    setPendingCount(queueItems(localStorage,id).length);
+    void syncGymOutbox(authRef.current);
   }
 
   function saveTemplate(group,baseRows,extraRows){
@@ -1714,13 +1793,13 @@ export default function App(){
 
   function requestTrainer(){setTrainerOpen(true);}
 
-  if(booting||(authSession&&loading&&!passwordRecovery))return <SplashScreen progress={bootProgress} stage={bootStage}/>;
+  if(booting||(authSession&&!passwordRecovery&&readyUser!==authSession.user.id))return <SplashScreen progress={bootProgress} stage={bootStage}/>;
   if(passwordRecovery)return <PasswordRecoveryScreen session={authSession} onComplete={message=>{setPasswordRecovery(false);setAuthNotice(message);}} onExpired={()=>{setPasswordRecovery(false);setAuthNotice('Введите e-mail и запросите новую ссылку для восстановления.');}}/>;
   if(!authSession)return <AuthScreen initialNotice={authNotice}/>;
-  if(loadError)return <main className="onboarding dark-screen"><Brand/><h1>Связь с базой</h1><p className="soft-text">{loadError}</p><div className="glass-card onboarding-form"><button className="gradient-button" onClick={loadData}>Повторить</button></div></main>;
+  // Cached data remains available even if a background request fails.
 
   return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}`}>
-    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkStatus==='offline'?'Без связи · локальные данные':syncProblem} onSyncOffline={()=>{void syncGymOutbox(authRef.current).then(()=>loadData(true,authRef.current));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges key={userId} userId={userId} today={programToday}
@@ -1776,7 +1855,7 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
+function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [calendarOpen,setCalendarOpen]=useState(false);
@@ -1880,7 +1959,8 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
       </button>}
     </div>
     <button className="gradient-button workout-cta" onClick={onOpenWorkout}><span>＋</span>Добавить тренировку<b>›</b></button>
-    {saveNotice&&<div className="save-toast">✓ {saveNotice}</div>}
+    {syncNotice&&<button type="button" className="offline-sync-notice" onClick={onSyncOffline} role="status">{syncNotice} · обновить</button>}
+    {saveNotice&&!syncNotice&&<div className="save-toast">✓ {saveNotice}</div>}
 
     {notificationsOpen&&<div className="modal-backdrop" onClick={()=>setNotificationsOpen(false)}>
       <section className="admin-notifications-modal" onClick={e=>e.stopPropagation()}>

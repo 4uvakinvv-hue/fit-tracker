@@ -230,3 +230,34 @@ test('coach shows a newer assignment alongside an unfinished draft and bypasses 
   globalThis.fetch=original;
  }
 });
+
+test('coach opens cached plan without network, preserves focused weight and can finish locally',async()=>{
+ localStorage.clear();
+ const userId='offline-coach-test';
+ const plan={id:'offline-plan',title:'План без сети',exercises:[{exercise:'Жим лёжа',sets:3,reps:'8–10',weight:50}]};
+ localStorage.setItem('forma:offline:v1:'+userId+':coach',JSON.stringify({userId,access:true,latest:plan,previousPlan:null,completedIds:[]}));
+ const original=globalThis.fetch;
+ const previous=Object.getOwnPropertyDescriptor(navigator,'onLine');
+ Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+ globalThis.fetch=async()=>{throw Error('no internet');};
+ let saved;
+ try{
+  root=createRoot(document.getElementById('root'));
+  await React.act(async()=>root.render(React.createElement(Coach,{userId,onClose(){},onSave:async payload=>{saved=payload;}})));
+  const field=document.querySelector('input[aria-label="Жим лёжа: Вес, кг"]');
+  assert.ok(field,document.body.textContent);
+  assert.equal(field.disabled,false);
+  field.focus();
+  await input(field,'52,5');
+  assert.equal(document.activeElement,field);
+  await click(button('Обновить планы'));
+  assert.equal(document.querySelector('input[aria-label="Жим лёжа: Вес, кг"]'),field);
+  assert.equal(field.value,'52,5');
+  await click(button('Сохранить тренировку'));
+  assert.equal(saved.trainerPlanId,'offline-plan');
+  assert.equal(saved.baseRows[0].weight,'52.5');
+ }finally{
+  await unmount();globalThis.fetch=original;
+  if(previous)Object.defineProperty(navigator,'onLine',previous);else delete navigator.onLine;
+ }
+});

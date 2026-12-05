@@ -5,6 +5,7 @@ import {draftKey,readDraft,writeDraft,normalizeResults,validateResults,todayMosc
 import {bodyweightMode,workoutVolume,failureType,formatPreviousDate} from './coach-volume.js';
 import {exerciseTechnique} from './exercise-technique.js';
 import GymResultFields,{GymApproachToggle} from './GymResultFields.jsx';
+import {cachedCoachBundle,fetchCoachBundle} from './coach-offline.js';
 export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
  const [plan,setPlan]=useState(null),[data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState(''),[completed,setCompleted]=useState(false);
  const [intakeNeeded,setIntakeNeeded]=useState(false),[reload,setReload]=useState(0);
@@ -26,69 +27,60 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
 
  useEffect(()=>{
   let active=true;
-  async function load(){
-   const {data:access,error:accessError}=await supabase.functions.invoke('trainer-access',{body:{action:'status'}});
-   if(accessError)throw Error('Не удалось проверить доступ к тренеру. Повтори загрузку.');
-   if(!access?.active)throw Error('Сначала открой доступ к тренеру через «Заказать тренера».');
-
-   const previous=readPointer();
-   const previousKey=previous?.planId&&draftKey(userId,'coach','plan',previous.planId);
-   const previousId=previousKey&&readDraft(localStorage,previousKey)?previous.planId:null;
-   const source=supabase.from('coach_workout_plans');
-   const [latestResult,previousResult]=await Promise.all([
-    source.select('*').eq('user_id',userId).eq('status','published').order('created_at',{ascending:false})
-     .order('id',{ascending:false}).limit(1).maybeSingle(),
-    previousId?source.select('*').eq('user_id',userId).eq('id',previousId).maybeSingle():null,
-   ]);
-   if(latestResult.error)throw latestResult.error;
-   const latest=latestResult.data;
-   const previousPlan=previousResult?.data;
-   const ids=[...new Set([latest?.id,previousPlan?.id].filter(Boolean))];
-
-   if(!ids.length){
-    if(previousResult?.error)throw previousResult.error;
-    const info=await supabase.from('coach_intakes').select('status').eq('user_id',userId).maybeSingle();
-    if(info.error)throw info.error;
-    if(active){
-     setPlan(null);setData(null);setPlans(null);
-     setIntakeNeeded(!info.data);
-     setNotice(info.data?.status==='review'?'Анкета получена. Из-за отмеченных ограничений тренировка требует дополнительной проверки.':info.data?'Анкета получена. Следующая тренировка ещё готовится.':'');
-    }
-    return;
+  const apply=(bundle,fromCache=false)=>{
+   if(!active||busy.current||!bundle)return;
+   if(!bundle.access){
+    setPlan(null);setData(null);setPlans(null);current.current=null;setIntakeNeeded(false);
+    setError('Сначала открой доступ к тренеру через «Заказать тренера».');setLoading(false);return;
    }
-
-   const [completion,profileResult,historyResult]=await Promise.all([
-    supabase.from('sessions').select('coach_plan_id').eq('user_id',userId).in('coach_plan_id',ids).eq('confirmed',true),
-    supabase.from('profiles').select('body_weight_kg').eq('id',userId).maybeSingle(),
-    supabase.from('sessions').select('date,base_rows,extra_rows').eq('user_id',userId).eq('type','gym').eq('confirmed',true).order('date',{ascending:false}).order('created_at',{ascending:false}).limit(100),
-   ]);
-   if(completion.error)throw completion.error;
-   if(!active)return;
-   const completedIds=new Set((completion.data??[]).map(row=>row.coach_plan_id));
+   const latest=bundle.latest,previousPlan=bundle.previousPlan,completedIds=new Set(bundle.completedIds||[]);
    const previousDraft=previousPlan&&!completedIds.has(previousPlan.id)?previousPlan:null;
-   if(previousPlan&&completedIds.has(previousPlan.id)&&readPointer()?.planId===previousPlan.id){
-    localStorage.removeItem(pointer);
-   }
-   const preferred=[previousDraft,latest].find(item=>item&&item.id===preferredPlanId.current&&!completedIds.has(item.id));
-   const next=preferred??previousDraft??latest??previousPlan;
+   if(previousPlan&&completedIds.has(previousPlan.id)&&readPointer()?.planId===previousPlan.id)localStorage.removeItem(pointer);
    setPlans({latest,previousDraft,completedIds});setIntakeNeeded(false);
-   setPreviousByExercise(recentResultsByExercise(historyResult.data,3));
-   setBodyWeight(profileResult.data?.body_weight_kg==null?'':String(profileResult.data.body_weight_kg));
-   showPlan(next,completedIds.has(next.id));
+   setBodyWeight(bundle.bodyWeight||'');setPreviousByExercise(bundle.previousByExercise||{});
+   if(!latest&&!previousPlan){
+    setPlan(null);setData(null);current.current=null;
+    setIntakeNeeded(!fromCache&&!bundle.intake);
+    setNotice(fromCache?'Новый план ещё не загружен. Подключись к интернету.':bundle.intake?.status==='review'?'Анкета получена. Тренировка требует дополнительной проверки.':bundle.intake?'Анкета получена. Следующая тренировка ещё готовится.':'');
+   }else{
+    const openId=current.current?.data?.planId;
+    const selected=[previousDraft,latest,previousPlan].find(p=>p&&p.id===(preferredPlanId.current||openId)&&!completedIds.has(p.id));
+    const next=selected??previousDraft??latest??previousPlan;
+    // Do not unmount or reset a live editor when a background refresh finishes.
+    if(!current.current||!openId||openId!==next.id){
+     if(!current.current||!openId||completedIds.has(openId))showPlan(next,completedIds.has(next.id));
+     else setCompleted(completedIds.has(openId));
+    }else setCompleted(completedIds.has(openId));
+    if(fromCache)setNotice('План загружен на устройство. Можно тренироваться без интернета.');
+   }
+   setError('');setLoading(false);
+  };
+  const cached=cachedCoachBundle(userId);
+  if(cached?.access)apply(cached,true);
+  if(navigator.onLine===false){
+   if(!cached?.access){setError('План ещё не скачан. Для первой загрузки нужен интернет.');setLoading(false);}
+   return()=>{active=false;};
   }
-  load().catch(error=>{if(active)setError(error.message||'Не удалось загрузить тренировку.');})
-   .finally(()=>{if(active)setLoading(false);});
-  return ()=>{active=false;};
+  fetchCoachBundle(userId).then(bundle=>apply(bundle)).catch(()=>{
+   if(!active)return;
+   if(!current.current&&!cached?.access)setError('Не удалось загрузить тренировку. Нужен интернет для первой загрузки.');
+   else setNotice('Нет связи. Используем последнюю сохранённую тренировку.');
+   setLoading(false);
+  });
+  return()=>{active=false;};
  },[userId,reload]);
 
  function refresh(){
   if(loading||busy.current)return;
-  setError('');setLoading(true);setReload(value=>value+1);
+  setError('');
+  if(!current.current)setLoading(true);
+  setReload(value=>value+1);
  }
  useEffect(()=>{
-  function onVisible(){if(document.visibilityState==='visible')refresh();}
+  function onVisible(){if(document.visibilityState==='visible'&&!document.activeElement?.matches?.('input,textarea'))refresh();}
   document.addEventListener('visibilitychange',onVisible);
-  return ()=>document.removeEventListener('visibilitychange',onVisible);
+  window.addEventListener('online',onVisible);
+  return ()=>{document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('online',onVisible);};
  },[loading]);
 
  function readPointer(){
@@ -131,9 +123,10 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
    ...(bodyweightMode(row.exercise)!=='external'?{bodyWeight:String(row.bodyWeight||bodyWeight).replace(',','.')}:{}),
    ...(index===0?{userWishes:wishes}:{}),
   })));
-  const date=todayMoscow();
+  const date=snapshot.date??todayMoscow();
   busy.current=true;setSaving(true);setError('');
   try{
+   current.current={...current.current,data:{...snapshot,date}};
    writeDraft(localStorage,current.current.key,{...snapshot,date});
    await onSave({draftId:snapshot.id,trainerPlanId:plan.id,type:'gym',date,gymGroup:'custom',title:plan.title,baseRows,extraRows:[],coachFeedback:wishes});
    localStorage.removeItem(current.current.key);
@@ -143,7 +136,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
     previousDraft:state.previousDraft?.id===plan.id?null:state.previousDraft,
     completedIds:new Set([...state.completedIds,plan.id]),
    }));
-   setCompleted(true);setNotice('Тренировка сохранена.');onSaved?.();
+   setCompleted(true);setNotice('Тренировка сохранена на устройстве.');onSaved?.();
   }catch(error){setError(error.message||'Не удалось сохранить. Черновик остаётся на устройстве.');}
   finally{busy.current=false;setSaving(false);}
  }
@@ -151,7 +144,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
  const previous=plans?.previousDraft;
  const newPlan=latest&&latest.id!==plan?.id&&!plans.completedIds.has(latest.id)?latest:null;
  const oldDraft=previous&&previous.id!==plan?.id?previous:null;
- const locked=saving||loading;
+ const locked=saving||(!plan&&loading);
  const volume=data?workoutVolume(data.baseRows.map(row=>({...row,bodyWeight:row.bodyWeight||bodyWeight}))):null;
  return <main className="sub-screen coach-workout-screen" aria-labelledby="coach-workout-title">
   <div className="screen-back-row coach-screen-header"><button className="back-button" aria-label="Назад" onClick={onClose}>‹</button><strong id="coach-workout-title">Тренировка от тренера</strong></div>
