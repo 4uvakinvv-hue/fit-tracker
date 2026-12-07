@@ -64,3 +64,9 @@ body,
 .web-shell.app-shell-dark.screen-coach-workout > .coach-workout-screen {
   min-height: var(--forma-viewport-height);
 }
+
+/* Expanded challenge sections use the page scrollbar. */
+.web-shell .challenge-days {
+  max-height: none;
+  overflow: visible;
+}

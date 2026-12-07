@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
 import {useFeedEvents} from './use-feed-events.js';
 import BrandWordmark from './BrandWordmark.jsx';
@@ -45,7 +45,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.7';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -871,6 +871,12 @@ function PasswordRecoveryScreen({session,onComplete,onExpired}){
   </main>;
 }
 
+function resetWebPageScroll(){
+  const page=document.querySelector('#root > main, #root > .web-shell > main');
+  if(page)page.scrollTop=0;
+  window.scrollTo(0,0);
+}
+
 export default function App(){
   const [authSession,setAuthSession]=useState(()=>isPasswordRecoveryUrl()?null:readStoredSession(localStorage));
   const authRef=useRef(authSession);
@@ -961,6 +967,18 @@ export default function App(){
     });
     return ()=>{active=false;clearTimeout(timer);subscription.unsubscribe();};
   },[]);
+
+  useLayoutEffect(()=>{
+    if(Capacitor.isNativePlatform())return;
+    if('scrollRestoration' in window.history)window.history.scrollRestoration='manual';
+    const onPageShow=event=>{if(event.persisted)resetWebPageScroll();};
+    window.addEventListener('pageshow',onPageShow);
+    return ()=>window.removeEventListener('pageshow',onPageShow);
+  },[]);
+
+  useLayoutEffect(()=>{
+    if(!Capacitor.isNativePlatform())resetWebPageScroll();
+  },[screen,readyUser,booting,passwordRecovery]);
 
   useEffect(()=>{
     window.history.replaceState({...window.history.state,formaScreen:'home',formaDepth:0},'');
@@ -1317,7 +1335,10 @@ export default function App(){
   }
 
   function navigate(next){
-    if(next===screen)return;
+    if(next===screen){
+      if(!Capacitor.isNativePlatform())resetWebPageScroll();
+      return;
+    }
     const depth=(window.history.state?.formaDepth||0)+1;
     window.history.pushState({...window.history.state,formaScreen:next,formaDepth:depth},'');
     setScreen(next);
@@ -2143,7 +2164,7 @@ function GuideScreen({onBack}){
   ];
   return <main className="sub-screen forma-guide">
     <ScreenBack onBack={onBack} title="Инструкция"/>
-    <ol className="forma-guide-list">{steps.map(([t,d],i)=><li className="glass-card" key={t}><b>{i+1}</b><div><strong>{t}</strong><p>{d}</p></div></li>)}</ol>
+    <ol className="forma-guide-list" role="list">{steps.map(([t,d],i)=><li className="glass-card" key={t}><b className="forma-guide-number">{i+1}</b><div><strong>{t}</strong><p>{d}</p></div></li>)}</ol>
   </main>;
 }
 function AboutScreen({onGuide}){

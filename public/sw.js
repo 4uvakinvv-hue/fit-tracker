@@ -1,4 +1,4 @@
-const CACHE = 'forma-web-v26-dev';
+const CACHE = 'forma-web-v27-dev';
 const BUILD_ASSETS = /* BUILD_ASSETS */ [];
 const ROOT = self.registration.scope;
 const APP_SHELL = [
