@@ -1555,7 +1555,10 @@ export default function App(){
       });
       if(current()){
         setPendingCount(queueItems(localStorage,id).length);
-        if(result)await loadData(true,authRef.current);
+        if(result){
+          window.dispatchEvent(new Event('forma:gym-synced'));
+          await loadData(true,authRef.current);
+        }
       }
       return true;
     }catch(error){
@@ -1628,7 +1631,8 @@ export default function App(){
       setPendingCount(items.length);setSyncProblem('');
       setSaveNotice('Тренировка сохранена на устройстве · ожидает синхронизации');
       setTimeout(()=>setSaveNotice(''),3500);
-      setSelectedDateKey(payload.date);resetHome();
+      setSelectedDateKey(payload.date);
+      if(!payload.trainerPlanId)resetHome();
       void syncGymOutbox(authRef.current);
       return;
     }

@@ -11,8 +11,12 @@ export function cachedCoachBundle(userId,storage=localStorage){
  if(!cached?.access)return cached;
  return {...cached,completedIds:[...new Set([...(cached.completedIds||[]),...localCompletedIds(storage,userId)])]};
 }
-export function fetchCoachBundle(userId,storage=localStorage){
- if(running.has(userId))return running.get(userId);
+export function fetchCoachBundle(userId,storage=localStorage,{afterPending=false}={}){
+ const pending=running.get(userId);
+ if(pending){
+  if(!afterPending)return pending;
+  return pending.catch(()=>{}).then(()=>fetchCoachBundle(userId,storage));
+ }
  const task=(async()=>{
   const {data:access,error:accessError}=await supabase.functions.invoke('trainer-access',{body:{action:'status'}});
   if(accessError)throw accessError;

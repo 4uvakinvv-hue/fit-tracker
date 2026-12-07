@@ -12,6 +12,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
  const [plans,setPlans]=useState(null),[expanded,setExpanded]=useState(false);
  const [bodyWeight,setBodyWeight]=useState(''),[previousByExercise,setPreviousByExercise]=useState({});
  const current=useRef(null),busy=useRef(false),preferredPlanId=useRef(null);
+ const refreshAfterSync=useRef(false);
  const [recommendationsOpen,setRecommendationsOpen]=useState(false),[openComments,setOpenComments]=useState({});
  const pointer=`forma:coach-workout-current:${userId}`;
  function showPlan(row,isCompleted=false){
@@ -61,7 +62,9 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
    if(!cached?.access){setError('План ещё не скачан. Для первой загрузки нужен интернет.');setLoading(false);}
    return()=>{active=false;};
   }
-  fetchCoachBundle(userId).then(bundle=>apply(bundle)).catch(()=>{
+  const afterPending=refreshAfterSync.current;
+  refreshAfterSync.current=false;
+  fetchCoachBundle(userId,localStorage,{afterPending}).then(bundle=>apply(bundle)).catch(()=>{
    if(!active)return;
    if(!current.current&&!cached?.access)setError('Не удалось загрузить тренировку. Нужен интернет для первой загрузки.');
    else setNotice('Нет связи. Используем последнюю сохранённую тренировку.');
@@ -78,9 +81,15 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
  }
  useEffect(()=>{
   function onVisible(){if(document.visibilityState==='visible'&&!document.activeElement?.matches?.('input,textarea'))refresh();}
+  function onGymSynced(){refreshAfterSync.current=true;setReload(value=>value+1);}
   document.addEventListener('visibilitychange',onVisible);
   window.addEventListener('online',onVisible);
-  return ()=>{document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('online',onVisible);};
+  window.addEventListener('forma:gym-synced',onGymSynced);
+  return ()=>{
+   document.removeEventListener('visibilitychange',onVisible);
+   window.removeEventListener('online',onVisible);
+   window.removeEventListener('forma:gym-synced',onGymSynced);
+  };
  },[loading]);
 
  function readPointer(){
