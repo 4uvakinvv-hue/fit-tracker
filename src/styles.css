@@ -4304,6 +4304,12 @@ html:has(.coach-workout-screen),.app-shell-dark>.sub-screen.coach-workout-screen
 .splash-v18 .splash-v18-progress{bottom:max(4%,calc(env(safe-area-inset-bottom) + 10px))}
 @media(max-width:350px){.home-topbar{grid-template-columns:minmax(0,1fr) minmax(100px,128px)}.home-month-workouts{padding:5px 6px}.home-month-glyph{font-size:18px}.bottom-nav.six button{font-size:9px!important}}
 
+/* Keep each step number and its text inside the same instruction card. */
+.forma-guide-list{display:grid;gap:10px;list-style:none;padding:0;margin:0}
+.forma-guide-list>li{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;gap:10px;padding:12px}
+.forma-guide-number{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--season-panel-strong);color:var(--season-bright)}
+.forma-guide-list p{margin:4px 0 0;line-height:1.45}
+
 /* Forma 2.1 — winter treatment (owner request, 3 Nov 2026).
    Winter must contain no orange: white snowflakes instead of leaves, icy panels, gentle snowfall.
    Part 1 is handcrafted (mirrors the autumn reference treatment). Part 2 is a generated winter

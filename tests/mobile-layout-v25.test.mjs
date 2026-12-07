@@ -4,7 +4,10 @@ import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../src/gym-screen.css',import.meta.url),'utf8');
+const css=['styles.css','gym-screen.css']
+ .map(file=>readFileSync(new URL('../src/'+file,import.meta.url),'utf8')).join('\n');
+const webCss=css+'\n'+['challenges.css','web-viewport.css']
+ .map(file=>readFileSync(new URL('../src/'+file,import.meta.url),'utf8')).join('\n');
 test('real Chromium: six navigation cells and header actions fit mobile viewports',t=>{
  let browser;
  for(const name of ['google-chrome','chromium','chromium-browser']){
@@ -20,5 +23,42 @@ test('real Chromium: six navigation cells and header actions fit mobile viewport
   const file=join(dir,'layout.html');writeFileSync(file,driver);
   const out=execFileSync(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--allow-file-access-from-files','--virtual-time-budget=3000','--dump-dom','file://'+file],{encoding:'utf8',timeout:30000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','ignore']});
   assert.match(out,/data-result="pass"/,out.match(/data-result="[^"]*"/)?.[0]||'layout result missing');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('real Chromium: challenge history scrolls with the page and guide numbers stay inside their cards',t=>{
+ let browser;
+ for(const name of ['google-chrome','chromium','chromium-browser']){
+  try{execFileSync(name,['--version'],{stdio:'ignore'});browser=name;break;}catch{}
+ }
+ if(!browser){if(process.env.CI)assert.fail('Chromium is required in CI');t.skip('Chromium unavailable');return;}
+ const dir=mkdtempSync(join(tmpdir(),'forma-challenge-layout-'));
+ try{
+  const days=Array.from({length:28},(_,index)=>'<li>День '+(index+1)+'</li>').join('');
+  const fixture=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${webCss}</style>
+   <div class="app-shell-dark season-winter web-shell screen-challenges">
+    <main class="sub-screen challenges-screen">
+     <h1>Челленджи</h1>
+     <section class="glass-card challenge-card"><details open><summary>История по дням</summary><ul class="challenge-days">${days}</ul></details></section>
+    </main>
+    <nav class="bottom-nav six forma-main-nav"><button>Челленджи</button></nav>
+   </div>
+   <script>
+    const page=document.querySelector('main');
+    const nav=document.querySelector('nav');
+    const last=document.querySelector('.challenge-days li:last-child');
+    if(getComputedStyle(last.parentElement).overflowY!=='visible') throw Error('nested history scrollbar');
+    page.scrollTop=page.scrollHeight;
+    if(page.scrollTop===0||last.getBoundingClientRect().bottom>nav.getBoundingClientRect().top+1) throw Error('last day unreachable');
+    page.innerHTML='<ol class="forma-guide-list"><li class="glass-card"><b class="forma-guide-number">1</b><div><strong>Тренировки</strong><p>Описание шага в инструкции.</p></div></li></ol>';
+    const card=page.querySelector('li'), number=page.querySelector('b');
+    const a=card.getBoundingClientRect(), b=number.getBoundingClientRect();
+    if(getComputedStyle(card).listStyleType!=='none'||b.x<a.x||b.right>a.right||b.y<a.y||b.bottom>a.bottom) throw Error('number outside card');
+    document.body.dataset.result='pass';
+   </script>`;
+  const file=join(dir,'layout.html');
+  writeFileSync(file,fixture);
+  const out=execFileSync(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--window-size=320,420','--dump-dom','file://'+file],{encoding:'utf8',timeout:30000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','ignore']});
+  assert.match(out,/data-result="pass"/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

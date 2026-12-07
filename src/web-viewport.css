@@ -1,0 +1,72 @@
+:root {
+  --forma-viewport-height: 100vh;
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --forma-viewport-height: 100dvh;
+  }
+}
+
+body,
+.auth-screen {
+  min-height: var(--forma-viewport-height);
+}
+
+/* The navigation's actual height, including the safe area, reserves its own row. */
+.web-shell.app-shell-dark:not(.screen-coach-workout) {
+  display: flex;
+  flex-direction: column;
+  height: var(--forma-viewport-height);
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.web-shell.app-shell-dark:not(.screen-coach-workout) > main {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+.web-shell.app-shell-dark > .bottom-nav {
+  flex: 0 0 auto;
+  position: relative;
+  left: auto;
+  transform: none;
+  margin-inline: auto;
+  padding-left: max(5px, env(safe-area-inset-left, 0px)) !important;
+  padding-right: max(5px, env(safe-area-inset-right, 0px)) !important;
+}
+
+.web-shell .history-screen .master-history,
+.web-shell .stats-screen .stats-grid-big {
+  flex: 0 0 auto;
+  overflow: visible !important;
+}
+
+.web-shell .members-screen .leaderboard-scroll {
+  overscroll-behavior-y: auto;
+}
+
+.web-shell.app-shell-dark.screen-gym > .gym-screen {
+  padding-bottom: 16px;
+}
+
+.web-shell .gym-save-bar {
+  bottom: 0;
+}
+
+.web-shell.app-shell-dark.screen-coach-workout,
+.web-shell.app-shell-dark.screen-coach-workout > .coach-workout-screen {
+  min-height: var(--forma-viewport-height);
+}
+
+/* Expanded challenge sections use the page scrollbar. */
+.web-shell .challenge-days {
+  max-height: none;
+  overflow: visible;
+}

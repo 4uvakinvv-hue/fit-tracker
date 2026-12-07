@@ -12,7 +12,7 @@ function offlineShell(){
   const assets=list(dir).map(p=>relative(dir,p).replace(/\\/g,'/')).filter(p=>p.startsWith('assets/')||p.startsWith('icons/')||p==='index.html'||p==='manifest.webmanifest').sort();
   const version=createHash('sha256').update(assets.map(p=>p+':'+createHash('sha256').update(readFileSync(join(dir,p))).digest('hex')).join('\n')).digest('hex').slice(0,16);
   const worker=join(dir,'sw.js');
-  const source=readFileSync(worker,'utf8').replace("'forma-web-v26-dev'","'forma-web-v26-"+version+"'").replace('/* BUILD_ASSETS */ []',JSON.stringify(assets));
+  const source=readFileSync(worker,'utf8').replace("'forma-web-v27-dev'","'forma-web-v27-"+version+"'").replace('/* BUILD_ASSETS */ []',JSON.stringify(assets));
   writeFileSync(worker,source);
  }};
 }

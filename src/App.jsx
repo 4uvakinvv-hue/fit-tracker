@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
+import {useFeedEvents} from './use-feed-events.js';
 import BrandWordmark from './BrandWordmark.jsx';
 import {readStoredSession,readSnapshot,writeSnapshot,patchSnapshot,queueItems,enqueue,overlaySessions,overlayTemplates,overlaySchedule,drainOutbox,clearCoachCache} from './offline-store.js';
 import {fetchCoachBundle} from './coach-offline.js';
@@ -44,7 +45,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.7';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -870,6 +871,12 @@ function PasswordRecoveryScreen({session,onComplete,onExpired}){
   </main>;
 }
 
+function resetWebPageScroll(){
+  const page=document.querySelector('#root > main, #root > .web-shell > main');
+  if(page)page.scrollTop=0;
+  window.scrollTo(0,0);
+}
+
 export default function App(){
   const [authSession,setAuthSession]=useState(()=>isPasswordRecoveryUrl()?null:readStoredSession(localStorage));
   const authRef=useRef(authSession);
@@ -960,6 +967,18 @@ export default function App(){
     });
     return ()=>{active=false;clearTimeout(timer);subscription.unsubscribe();};
   },[]);
+
+  useLayoutEffect(()=>{
+    if(Capacitor.isNativePlatform())return;
+    if('scrollRestoration' in window.history)window.history.scrollRestoration='manual';
+    const onPageShow=event=>{if(event.persisted)resetWebPageScroll();};
+    window.addEventListener('pageshow',onPageShow);
+    return ()=>window.removeEventListener('pageshow',onPageShow);
+  },[]);
+
+  useLayoutEffect(()=>{
+    if(!Capacitor.isNativePlatform())resetWebPageScroll();
+  },[screen,readyUser,booting,passwordRecovery]);
 
   useEffect(()=>{
     window.history.replaceState({...window.history.state,formaScreen:'home',formaDepth:0},'');
@@ -1316,7 +1335,10 @@ export default function App(){
   }
 
   function navigate(next){
-    if(next===screen)return;
+    if(next===screen){
+      if(!Capacitor.isNativePlatform())resetWebPageScroll();
+      return;
+    }
     const depth=(window.history.state?.formaDepth||0)+1;
     window.history.pushState({...window.history.state,formaScreen:next,formaDepth:depth},'');
     setScreen(next);
@@ -1802,7 +1824,7 @@ export default function App(){
   if(!authSession)return <AuthScreen initialNotice={authNotice}/>;
   // Cached data remains available even if a background request fails.
 
-  return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}`}>
+  return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}`}>
     {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkStatus==='offline'?'Без связи · локальные данные':syncProblem} onSyncOffline={()=>{void syncGymOutbox(authRef.current).then(()=>loadData(true,authRef.current));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
@@ -1819,7 +1841,7 @@ export default function App(){
     {screen==='steps-history'&&<StepsHistoryV17 dailySteps={dailySteps} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
     {screen==='stats'&&<StatisticsV17 sessions={numberedSessions} dailySteps={dailySteps} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
     {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>}
-    {screen==='feed'&&<FeedScreen profile={profile}/>}
+    {screen==='feed'&&<FeedScreen key={userId} userId={userId}/>}
     {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType} favoriteIds={favoriteIds} onFavorite={toggleFavorite}/>}
     {screen==='gym'&&<GymTraining userId={authSession.user.id} onTrainerWorkout={()=>navigate('coach-workout')} onApplySplit={days=>requestTemplateChange(monthlyTemplates(todayMoscow(),days))} sessions={numberedSessions} gymTemplates={gymTemplates} onSaveTemplate={saveTemplate} onBack={()=>goBack('add-training')} onHistory={()=>navigate('gym-history')} onSave={saveSession} onTrainerRequest={requestTrainer}/>}
     {screen==='gym-history'&&<GymHistory onRepeat={repeatGymSession} sessions={numberedSessions.filter(s=>s.type==='gym'&&isHistorySession(s))} onBack={()=>goBack('gym')}/>}
@@ -2142,7 +2164,7 @@ function GuideScreen({onBack}){
   ];
   return <main className="sub-screen forma-guide">
     <ScreenBack onBack={onBack} title="Инструкция"/>
-    <ol className="forma-guide-list">{steps.map(([t,d],i)=><li className="glass-card" key={t}><b>{i+1}</b><div><strong>{t}</strong><p>{d}</p></div></li>)}</ol>
+    <ol className="forma-guide-list" role="list">{steps.map(([t,d],i)=><li className="glass-card" key={t}><b className="forma-guide-number">{i+1}</b><div><strong>{t}</strong><p>{d}</p></div></li>)}</ol>
   </main>;
 }
 function AboutScreen({onGuide}){
@@ -3446,21 +3468,32 @@ function FeedEventCard({event}){
   const copy=feedEventCopy(event),meta=activityMeta(event.activity_type),p=event.payload||{};
   return <article className={'feed-event '+event.event_type}><span className={'feed-event-icon '+(meta?.accent||'')}>{event.event_type==='new_user'?'👋':event.event_type==='gps_started'?'●':event.event_type==='gps_finished'?'✓':<ActivityGlyph type={event.activity_type} className={meta?.accent||''}/>}</span><div><strong>{copy.title}</strong><p>{copy.body}</p><small>{new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(event.created_at))}</small>{event.event_type==='gps_finished'&&Number(p.avg_speed||0)>0&&<em>Средняя {Number(p.avg_speed).toFixed(1)} км/ч</em>}</div></article>;
 }
-function FeedScreen({profile}){
-  const defaults={inapp_new_user:true,inapp_gps:true,inapp_activity:true,push_enabled:true,push_new_user:true,push_gps:true,push_activity:true};
-  const [events,setEvents]=useState([]),[settings,setSettings]=useState(defaults),[settingsOpen,setSettingsOpen]=useState(false),[permission,setPermission]=useState('');
-  async function load(){
-    const [{data:eventData,error:eventError},{data:setData}]=await Promise.all([supabase.rpc('feed_recent',{p_limit:100}),supabase.from('notification_settings').select('*').eq('user_id',profile.id).maybeSingle()]);
-    if(eventError)console.warn('Forma feed load',eventError);else setEvents(eventData||[]);
-    if(setData)setSettings({...defaults,...setData});else await supabase.from('notification_settings').upsert({user_id:profile.id,...defaults});
-    await supabase.rpc('feed_mark_seen');
-  }
-  useEffect(()=>{let active=true;load();const channel=supabase.channel('forma-feed-screen').on('postgres_changes',{event:'INSERT',schema:'public',table:'feed_events'},()=>{if(active)load();}).subscribe();return()=>{active=false;supabase.removeChannel(channel);};},[profile.id]);
-  async function toggle(key){const next={...settings,[key]:!settings[key],user_id:profile.id,updated_at:new Date().toISOString()};setSettings(next);await supabase.from('notification_settings').upsert(next);}
+const DEFAULT_FEED_SETTINGS={inapp_new_user:true,inapp_gps:true,inapp_activity:true,push_enabled:true,push_new_user:true,push_gps:true,push_activity:true};
+
+function FeedScreen({userId}){
+  const {events,status,retry}=useFeedEvents(userId);
+  const [settings,setSettings]=useState(DEFAULT_FEED_SETTINGS),[settingsOpen,setSettingsOpen]=useState(false),[permission,setPermission]=useState('');
+  useEffect(()=>{
+    const controller=new AbortController();
+    async function loadSettings(){
+      const {data,error}=await supabase.from('notification_settings').select('*').eq('user_id',userId).maybeSingle().abortSignal(controller.signal);
+      if(controller.signal.aborted||error)return;
+      if(data)setSettings({...DEFAULT_FEED_SETTINGS,...data});
+      else await supabase.from('notification_settings').upsert({user_id:userId,...DEFAULT_FEED_SETTINGS},{ignoreDuplicates:true}).abortSignal(controller.signal);
+    }
+    void loadSettings();
+    return ()=>controller.abort();
+  },[userId]);
+  async function toggle(key){const next={...settings,[key]:!settings[key],user_id:userId,updated_at:new Date().toISOString()};setSettings(next);await supabase.from('notification_settings').upsert(next);}
   async function permit(){setPermission((await requestDeviceNotificationPermission())?'Разрешено':'Не разрешено');}
   return <main className="tab-screen feed-screen"><div className="feed-head"><div><p className="eyebrow-dark">Сообщество</p><h1>Лента</h1></div><button onClick={()=>setSettingsOpen(v=>!v)}>⚙</button></div>
     {settingsOpen&&<section className="glass-card feed-settings"><header><strong>Уведомления</strong><button onClick={permit}>Разрешить на телефоне</button></header>{permission&&<small>{permission}</small>}<div className="feed-setting-row"><span>Новые участники</span><button className={settings.inapp_new_user?'on':''} onClick={()=>toggle('inapp_new_user')}>{settings.inapp_new_user?'Вкл':'Выкл'}</button></div><div className="feed-setting-row"><span>GPS старт / финиш</span><button className={settings.inapp_gps?'on':''} onClick={()=>toggle('inapp_gps')}>{settings.inapp_gps?'Вкл':'Выкл'}</button></div><div className="feed-setting-row"><span>Сохранённые активности</span><button className={settings.inapp_activity?'on':''} onClick={()=>toggle('inapp_activity')}>{settings.inapp_activity?'Вкл':'Выкл'}</button></div><hr/><div className="feed-setting-row"><span>Уведомления на телефон</span><button className={settings.push_enabled?'on':''} onClick={()=>toggle('push_enabled')}>{settings.push_enabled?'Вкл':'Выкл'}</button></div>{settings.push_enabled&&<><div className="feed-setting-row minor"><span>Новые участники</span><button className={settings.push_new_user?'on':''} onClick={()=>toggle('push_new_user')}>{settings.push_new_user?'Вкл':'Выкл'}</button></div><div className="feed-setting-row minor"><span>GPS</span><button className={settings.push_gps?'on':''} onClick={()=>toggle('push_gps')}>{settings.push_gps?'Вкл':'Выкл'}</button></div><div className="feed-setting-row minor"><span>Обычные активности</span><button className={settings.push_activity?'on':''} onClick={()=>toggle('push_activity')}>{settings.push_activity?'Вкл':'Выкл'}</button></div></>}</section>}
-    <div className="feed-list">{!events.length&&<div className="empty-state">В ленте пока тихо.</div>}{events.map(e=><FeedEventCard key={e.id} event={e}/>)}</div>
+    <div className="feed-list">
+      {status==='loading'&&!events.length&&<div className="empty-state" role="status">Загружаем ленту…</div>}
+      {status==='error'&&<div className="empty-state"><p role="status">Не удалось обновить ленту.</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}
+      {status==='ready'&&!events.length&&<div className="empty-state">В ленте пока тихо.</div>}
+      {events.map(e=><FeedEventCard key={e.id} event={e}/>)}
+    </div>
   </main>;
 }
 function FeedNotificationBridge({userId,isBoss,onOpenFeed}){
