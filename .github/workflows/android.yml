@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, "release/rustore-2.9"]
+    branches: [main, "release/rustore-2.9-code"]
   workflow_dispatch:
     inputs:
       rustore_version_code:
@@ -26,7 +26,7 @@ jobs:
       matrix:
         channel: ${{ fromJSON(github.event_name == 'push' && (github.ref == 'refs/heads/main' && '["github","rustore"]' || '["rustore"]') || (inputs.rustore_version_code != '' && '["rustore"]' || '["github"]')) }}
     env:
-      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2901') || '' }}
+      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '3001') || '' }}
     steps:
       - uses: actions/checkout@v4
 
