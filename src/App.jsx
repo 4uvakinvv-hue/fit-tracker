@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase.js';
 import {useFeedEvents} from './use-feed-events.js';
 import BrandWordmark from './BrandWordmark.jsx';
+import SeasonalAtmosphere from './SeasonalAtmosphere.jsx';
 import {readStoredSession,readSnapshot,writeSnapshot,patchSnapshot,queueItems,enqueue,overlaySessions,overlayTemplates,overlaySchedule,drainOutbox,clearCoachCache} from './offline-store.js';
 import {fetchCoachBundle} from './coach-offline.js';
 import {webPushSupported,enableAdminWebPush,isAdminWebPushActive,disableAdminWebPush,clearOtherAdminWebPush} from './admin-web-push.js';
@@ -47,7 +48,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.7';
+const APP_VERSION = '2.9';
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -1853,7 +1854,9 @@ export default function App(){
   if(!authSession)return <AuthScreen initialNotice={authNotice}/>;
   // Cached data remains available even if a background request fails.
 
-  return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}`}>
+  const season=seasonKey();
+  return <div className={`app-shell-dark season-${season} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}`}>
+    <SeasonalAtmosphere season={season}/>
     {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkStatus==='offline'?'Без связи · локальные данные':syncProblem} onSyncOffline={()=>{void syncGymOutbox(authRef.current).then(()=>loadData(true,authRef.current));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
