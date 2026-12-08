@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/rustore-2.8"]
   workflow_dispatch:
     inputs:
       rustore_version_code:
@@ -24,9 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: ${{ fromJSON(github.event_name == 'push' && '["github","rustore"]' || (inputs.rustore_version_code != '' && '["rustore"]' || '["github"]')) }}
+        channel: ${{ fromJSON(github.event_name == 'push' && (github.ref == 'refs/heads/main' && '["github","rustore"]' || '["rustore"]') || (inputs.rustore_version_code != '' && '["rustore"]' || '["github"]')) }}
     env:
-      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2701') || '' }}
+      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2801') || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +60,8 @@ jobs:
       - name: Configure native step counter, Health Connect and Android version
         run: |
           sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
-          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
           sed -i '/dependencies {/a\    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
           mkdir -p android/app/src/main/java/ru/forma/app
           cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
@@ -71,8 +72,8 @@ jobs:
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
           sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
-          sed -i 's/versionCode 1/versionCode 2700/' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "2.7"/' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 2800/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "2.8"/' android/app/build.gradle
 
       - name: Build and sign RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
@@ -108,19 +109,20 @@ jobs:
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$build_tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$key_dir/aligned.apk"
           "$build_tools/apksigner" sign --ks "$key_dir/forma-release.p12" --ks-key-alias forma-release \
-            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v2.7.apk "$key_dir/aligned.apk"
-          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v2.7.apk)
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v2.8.apk "$key_dir/aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v2.8.apk)
           printf '%s\n' "$verification"
           apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
           [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
-          "$build_tools/aapt" dump badging forma-rustore-v2.7.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='2.7'"
+          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-rustore-v2.8.apk
+          "$build_tools/aapt" dump badging forma-rustore-v2.8.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='2.8'"
 
       - name: Upload RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
         uses: actions/upload-artifact@v4
         with:
-          name: forma-rustore-v2.7-${{ env.RUSTORE_VERSION_CODE }}
-          path: forma-rustore-v2.7.apk
+          name: forma-rustore-v2.8-${{ env.RUSTORE_VERSION_CODE }}
+          path: forma-rustore-v2.8.apk
           if-no-files-found: error
 
       - name: Publish stable signed Android download
@@ -129,7 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cp forma-rustore-v2.7.apk forma-android.apk
+          cp forma-rustore-v2.8.apk forma-android.apk
           previous_dir=$(mktemp -d)
           trap 'rm -rf "$previous_dir"' EXIT
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
@@ -151,9 +153,11 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug bundleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.7.apk
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          python ../scripts/android-health-permissions.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.8.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.7.aab
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.8.aab
 
       - name: Upload workflow artifact
         if: env.RUSTORE_VERSION_CODE == ''
@@ -161,16 +165,16 @@ jobs:
         with:
           name: forma-android
           path: |
-            android/app/build/outputs/apk/debug/forma-v2.7.apk
-            android/app/build/outputs/bundle/debug/forma-v2.7.aab
+            android/app/build/outputs/apk/debug/forma-v2.8.apk
+            android/app/build/outputs/bundle/debug/forma-v2.8.aab
 
       - name: Publish versioned release
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete android-v2.7 -y --cleanup-tag || true
-          gh release create android-v2.7 android/app/build/outputs/apk/debug/forma-v2.7.apk android/app/build/outputs/bundle/debug/forma-v2.7.aab --title "Форма Android 2.7" --notes "Forma 2.7: исправлены лента, прокрутка челленджей и нумерация инструкции. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
+          gh release delete android-v2.8 -y --cleanup-tag || true
+          gh release create android-v2.8 android/app/build/outputs/apk/debug/forma-v2.8.apk android/app/build/outputs/bundle/debug/forma-v2.8.aab --title "Форма Android 2.8" --notes "Forma 2.8: добавлено удаление своего аккаунта и сокращён набор разрешений Health Connect. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
 
       - name: Publish stable Android download
         if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
@@ -199,4 +203,4 @@ jobs:
           fi
 
           gh release delete android-current -y --cleanup-tag
-          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.7: исправления ленты, челленджей и инструкции." --prerelease
+          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.8: удаление своего аккаунта и минимальные разрешения Health Connect." --prerelease

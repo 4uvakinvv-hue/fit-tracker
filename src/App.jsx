@@ -14,6 +14,8 @@ import {GROUPS,todayMoscow,setManualGroup} from './gym-drafts.js';
 import {monthlyTemplates,repeatTemplate} from './gym-monthly.js';
 import TrainerWorkout from './TrainerWorkout.jsx';
 import ProfileName from './ProfileName.jsx';
+import DeleteAccount from './DeleteAccount.jsx';
+import {clearDeletedAccountStorage,PROTECTED_FORMA_OWNER} from './delete-account.js';
 import {ProfileAvatar,ProfileAvatarEditor} from './ProfileAvatar.jsx';
 import {rowVolume} from './coach-volume.js';
 import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, mergeStepRows, nextHourly55 } from './steps-sync.js';
@@ -1817,6 +1819,33 @@ export default function App(){
     if(!countError)setAdminUnreadCount(Number(count)||0);
   }
 
+  function finishAccountDeletion(id){
+    if(authRef.current?.user?.id!==id)return;
+    authRef.current=null;
+    setAuthSession(null);
+    setReadyUser(null);
+    setScreen('home');
+    setAuthNotice('Аккаунт удалён.');
+    try{
+      clearDeletedAccountStorage(localStorage,id,{clearAuth:false});
+      // Existing route saves and expedition drafts are device-local and not account-labelled.
+      localStorage.removeItem(GPS_PENDING_STORAGE_KEY);
+      localStorage.removeItem(EXPEDITION_STORAGE_KEY);
+    }catch{/* never undo remote deletion for a storage failure */}
+    // Use Auth to notify other tabs before falling back to removal of a stale local token.
+    void (async()=>{
+      try{await supabase.auth.signOut({scope:'local'});}catch{/* the remote account is already gone */}
+      try{clearDeletedAccountStorage(localStorage,id);}catch{/* local storage can be unavailable */}
+      if(Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='android'){
+        try{
+          const status=await Flaneuring.status();
+          const completed=status?.active?await Flaneuring.stop():await Flaneuring.getCompleted();
+          if(completed?.sessionId)await Flaneuring.clearCompleted({sessionId:completed.sessionId});
+        }catch{/* no tracker is required to delete a server account */}
+      }
+    })();
+  }
+
   function requestTrainer(){setTrainerOpen(true);}
 
   if(booting||(authSession&&!passwordRecovery&&readyUser!==authSession.user.id))return <SplashScreen progress={bootProgress} stage={bootStage}/>;
@@ -1862,7 +1891,7 @@ export default function App(){
     {screen==='hike-history'&&<HikeHistory sessions={numberedSessions.filter(s=>s.type==='hike'&&isHistorySession(s))} onBack={()=>goBack('hike')}/>}
     {screen==='about'&&<AboutScreen onGuide={()=>navigate('guide')}/>}
     {screen==='guide'&&<GuideScreen onBack={()=>goBack('about')}/>}
-    {screen==='profile'&&<ProfileScreen profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
+    {screen==='profile'&&<ProfileScreen profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onDeleted={()=>finishAccountDeletion(userId)} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
     {trainerOpen&&<TrainerModal onClose={()=>setTrainerOpen(false)} onWorkout={()=>{setTrainerOpen(false);navigate('coach-workout');}}/>}
     {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession}/>}
     {screen==='why'&&<WhyScreen onBack={()=>goBack('home')}/>}
@@ -2138,7 +2167,7 @@ function AdminUsersPanel(){
   </section>;
 }
 
-function ProfileScreen({profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged}){
+function ProfileScreen({profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged,onDeleted}){
  const [weight,setWeight]=useState(profile?.body_weight_kg==null?'':String(profile.body_weight_kg));
  const [weightNotice,setWeightNotice]=useState(''),[password,setPassword]=useState(''),[passwordNotice,setPasswordNotice]=useState('');
  async function saveWeight(e){e.preventDefault();const value=Number(String(weight).replace(',','.'));if(!Number.isFinite(value)||value<20||value>400){setWeightNotice('Укажи вес от 20 до 400 кг.');return;}
@@ -2152,6 +2181,7 @@ function ProfileScreen({profile,email,isBoss,onBack,onNameChanged,onWeightChange
  <form className="glass-card" onSubmit={savePassword} style={{padding:16,marginBottom:12}}><h2>Безопасность</h2><label>Новый пароль <input type="password" autoComplete="new-password" minLength="8" value={password} onChange={e=>setPassword(e.target.value)}/></label><button type="submit" className="secondary-button">Сменить пароль</button>{passwordNotice&&<p role="status">{passwordNotice}</p>}</form>
  <section className="glass-card" style={{padding:16,marginBottom:12}}><h2>Подписки</h2><p>Информация о подписке тренера и доступных возможностях.</p></section>
  {isBoss&&<AdminUsersPanel/>}
+ {profile?.id&&profile.id!==PROTECTED_FORMA_OWNER&&<DeleteAccount email={email} userId={profile.id} onDeleted={onDeleted}/>}
  </main>;
 }
 function GuideScreen({onBack}){

@@ -6,6 +6,7 @@ on:
     paths:
       - "native/android/**"
       - "src/step-counter.js"
+      - "scripts/android-health-permissions.py"
       - "src/App.jsx"
       - ".github/workflows/android.yml"
       - ".github/workflows/android-native-check.yml"
@@ -53,7 +54,8 @@ jobs:
             echo 'networkTimeout=120000' >> android/gradle/wrapper/gradle-wrapper.properties
           fi
           sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
-          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
           sed -i '/dependencies {/a\    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
           mkdir -p android/app/src/main/java/ru/forma/app
           cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
@@ -70,3 +72,5 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          python ../scripts/android-health-permissions.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk

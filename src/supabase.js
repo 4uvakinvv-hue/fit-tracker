@@ -12,3 +12,10 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
     detectSessionInUrl: true,
   },
 });
+
+// A fresh password sign-in for a destructive action must not replace the active UI session.
+export function createReauthenticationClient(){
+ return createClient(supabaseUrl,supabaseKey,{
+  auth:{storageKey:AUTH_STORAGE_KEY+'-reauth',persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+ });
+}
