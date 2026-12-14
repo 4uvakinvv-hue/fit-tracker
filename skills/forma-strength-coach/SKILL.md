@@ -43,7 +43,7 @@ Compare like with like. Do not transfer loads between different machines, betwee
 
 ## Core methodology
 
-The canonical cycle is three blocks of three workouts each: light → medium → heavy.
+For opted-in periodization, the current reference cycle is light → medium → heavy. Without periodization use the medium rep ranges every week; do not force a phase rotation or failure work.
 
 ### Light block
 
@@ -73,8 +73,9 @@ The canonical cycle is three blocks of three workouts each: light → medium →
 - Minimum three working sets per prescribed exercise. Never prescribe two working sets.
 - Warm-ups are separate from working sets.
 - Do not require RIR when `use_rir=false`.
-- If the member cleanly reaches the top of the target rep range in a comparable session, move to the next sensible load step.
-- Otherwise prefer approximately +1 rep at the same load.
+- Reps for compounds: heavy 5–7, medium 8–10, light 10–12. For non-compounds add two to both bounds; the rules apply across genders.
+- Use actual saved reps, not the prescription. Inside the range add one rep and keep the weight. At the top after all prescribed work sets, increase one equipment step and go back to the lower bound. If sets are logged separately, use the minimum reps at the same working weight.
+- Approved increments: barbell +5 kg, dumbbell +2 kg, cable +4 kg, leg press +20 kg while current weight is below 300 kg, then +10 kg. Don't invent an increment for unknown equipment. Example in medium bench: 89 kg × 8 → 89 kg × 9; actually completing 89 kg × 10 → 94 kg × 8.
 - Treat that progression rule as a coaching heuristic, not a scientific law.
 - After excessive heaviness, technique loss, materially missed reps, or ambiguous data, hold or recalibrate instead of forcing progression.
 - Rapid load recovery after a layoff is not proof of rapid muscle growth.
