@@ -6,13 +6,15 @@ import {bodyweightMode,workoutVolume,failureType,formatPreviousDate} from './coa
 import {exerciseTechnique} from './exercise-technique.js';
 import GymResultFields,{GymApproachToggle} from './GymResultFields.jsx';
 import {cachedCoachBundle,fetchCoachBundle} from './coach-offline.js';
-export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
+export default function TrainerWorkout({userId,onClose,onSave,onSaved,onSync}){
  const [plan,setPlan]=useState(null),[data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState(''),[completed,setCompleted]=useState(false);
  const [intakeNeeded,setIntakeNeeded]=useState(false),[reload,setReload]=useState(0);
  const [plans,setPlans]=useState(null),[expanded,setExpanded]=useState(false);
  const [bodyWeight,setBodyWeight]=useState(''),[previousByExercise,setPreviousByExercise]=useState({});
  const current=useRef(null),busy=useRef(false),preferredPlanId=useRef(null);
  const refreshAfterSync=useRef(false);
+ const repairing=useRef(false);
+ const [checking,setChecking]=useState(false);
  const [recommendationsOpen,setRecommendationsOpen]=useState(false),[openComments,setOpenComments]=useState({});
  const pointer=`forma:coach-workout-current:${userId}`;
  function showPlan(row,isCompleted=false){
@@ -78,6 +80,34 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
   setError('');
   if(!current.current)setLoading(true);
   setReload(value=>value+1);
+ }
+ async function repairAndRefresh(){
+  if(repairing.current||busy.current)return;
+  if(navigator.onLine===false){
+   setError('Для проверки назначения нужна связь с сервером.');
+   return;
+  }
+  repairing.current=true;
+  setChecking(true);
+  setError('');
+  try{
+   await onSync?.();
+   const {data:result,error:repairError}=await supabase.rpc('refresh_my_coach_plan');
+   if(repairError)throw repairError;
+   const bundle=await fetchCoachBundle(userId,localStorage,{afterPending:true});
+   const latest=bundle.latest;
+   if(latest&&latest.id!==current.current?.data?.planId&&!bundle.completedIds.includes(latest.id)){
+    if(current.current&&bundle.completedIds.includes(current.current.data.planId))showPlan(latest);
+   }
+   refreshAfterSync.current=true;
+   setReload(value=>value+1);
+   if(result==='pending_review')setNotice('Новый план пока не выдан. Требуется проверка назначения.');
+  }catch{
+   setError('Не удалось проверить следующее назначение. Можно повторить проверку.');
+  }finally{
+   repairing.current=false;
+   setChecking(false);
+  }
  }
  useEffect(()=>{
   function onVisible(){if(document.visibilityState==='visible'&&!document.activeElement?.matches?.('input,textarea'))refresh();}
@@ -162,7 +192,7 @@ export default function TrainerWorkout({userId,onClose,onSave,onSaved}){
     Открыть новый план <small>{newPlan.title}</small>
    </button>}
    {oldDraft&&<button type="button" className="secondary-dark" disabled={locked} onClick={()=>switchPlan(oldDraft)}>Вернуться к черновику</button>}
-   <button type="button" className="secondary-dark" disabled={locked} onClick={refresh}>{loading?'Проверяем планы…':'Обновить планы'}</button>
+   <button type="button" className="secondary-dark" disabled={locked||checking} onClick={repairAndRefresh}>{loading||checking?'Проверяем планы…':'Обновить планы'}</button>
   </div>
   {loading&&!plan&&<p>Загружаем тренировку…</p>}{error&&<p className="error-line" role="alert">{error}</p>}
   {plan&&data&&<>

@@ -74,3 +74,12 @@ export function nextHourly55(now=new Date()){
   }
   return next;
 }
+
+export function selectStepRows(daily,hourly,sensor){
+  const byDate=new Map();
+  for(const row of sensor)byDate.set(row.date,{...row,source:'android_step_counter'});
+  for(const rows of [hourly,daily]){
+    for(const row of rows)byDate.set(row.date,{...row,source:'health_connect'});
+  }
+  return [...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}

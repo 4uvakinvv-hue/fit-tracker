@@ -56,3 +56,14 @@ test('hourly scheduler runs at minute 55 including final 23:55',()=>{
  assert.equal(after.getHours(),0);
  assert.equal(after.getMinutes(),55);
 });
+
+test('fresh Health Connect totals replace inflated sensor values without summing sources',async()=>{
+  const {selectStepRows}=await import('../src/steps-sync.js');
+  const date='2026-12-16';
+  assert.deepEqual(selectStepRows([{date,steps:9000}],[{date,steps:8800}],[
+    {date,steps:25000},{date:'2026-12-15',steps:4200},
+  ]),[
+    {date:'2026-12-15',steps:4200,source:'android_step_counter'},
+    {date,steps:9000,source:'health_connect'},
+  ]);
+});

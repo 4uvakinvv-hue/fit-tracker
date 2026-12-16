@@ -16,7 +16,7 @@ import TrainerWorkout from './TrainerWorkout.jsx';
 import ProfileName from './ProfileName.jsx';
 import {ProfileAvatar,ProfileAvatarEditor} from './ProfileAvatar.jsx';
 import {rowVolume} from './coach-volume.js';
-import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, mergeStepRows, nextHourly55 } from './steps-sync.js';
+import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, selectStepRows, nextHourly55 } from './steps-sync.js';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { BackgroundGeolocation } from '@capgo/background-geolocation';
@@ -1190,7 +1190,7 @@ export default function App(){
       const end=new Date();
       const todayKey=localDateKey(end);
       const storedBefore=await loadStoredSteps();
-      const seedToday=Number(storedBefore.find(x=>x.date===todayKey)?.steps)||0;
+      const hasHealthToday=storedBefore.some(row=>row.date===todayKey&&row.source==='health_connect');
       let nativeRows=[];
       let nativeSnapshot=null;
 
@@ -1202,9 +1202,9 @@ export default function App(){
             granted=permission?.granted!==false;
           }
           if(granted){
-            nativeSnapshot=await StepCounter.readTodaySteps({seedSteps:seedToday});
+            nativeSnapshot=await StepCounter.readTodaySteps({seedSteps:0});
             const value=Number(nativeSnapshot?.todaySteps);
-            if(nativeSnapshot?.date&&Number.isFinite(value)&&value>=0){
+            if(!hasHealthToday&&nativeSnapshot?.date===todayKey&&Number.isFinite(value)&&value>=0){
               nativeRows=[{date:nativeSnapshot.date,steps:Math.round(value),source:'android_step_counter'}];
             }
           }
@@ -1215,15 +1215,11 @@ export default function App(){
 
       const availability=await Health.isAvailable().catch(()=>({available:false}));
       if(!availability?.available){
-        const rowsToSave=mergeStepRows(storedBefore,nativeRows).map(row=>({
-          ...row,
-          user_id:sessionOverride.user.id,
-          source:row.date===todayKey&&nativeRows.length?'android_step_counter':(storedBefore.find(x=>x.date===row.date)?.source||'stored'),
-          updated_at:new Date().toISOString()
-        }));
         if(nativeRows.length){
-          const todayOnly=rowsToSave.filter(x=>x.date===todayKey);
-          const {error}=await supabase.from('daily_steps').upsert(todayOnly,{onConflict:'user_id,date'});
+          const {error}=await supabase.from('daily_steps').upsert(
+            nativeRows.map(row=>({...row,user_id:sessionOverride.user.id,updated_at:end.toISOString()})),
+            {onConflict:'user_id,date'}
+          );
           if(error)throw error;
         }
         const stored=await loadStoredSteps();
@@ -1285,23 +1281,11 @@ export default function App(){
         hourlyTotals=sumStepSamplesByDate(hourlyResult?.samples,end);
       }
 
-      const totals=mergeStepRows(dailyTotals,hourlyTotals,nativeRows);
+      const totals=selectStepRows(dailyTotals,hourlyTotals,nativeRows);
       const freshness=stepsFreshness(totals,end);
       const checkedAt=new Date().toISOString();
-      const sourceMap=new Map(storedBefore.map(x=>[x.date,{steps:Number(x.steps)||0,source:x.source||''}]));
       const directToday=nativeRows[0]?.steps??null;
-      const mergedForSave=totals.map(row=>{
-        const stored=sourceMap.get(row.date);
-        const steps=Math.max(Number(row.steps)||0,stored?.steps||0);
-        const isDirect=row.date===todayKey&&directToday!=null&&directToday>=steps;
-        return {
-          ...row,
-          steps,
-          user_id:sessionOverride.user.id,
-          source:isDirect?'android_step_counter':(stored?.steps>Number(row.steps||0)?(stored?.source||'stored'):'health_connect'),
-          updated_at:checkedAt
-        };
-      });
+      const mergedForSave=totals.map(row=>({...row,user_id:sessionOverride.user.id,updated_at:checkedAt}));
 
       setStepsDiagnostics({
         native:true,checkedAt,
@@ -1864,7 +1848,7 @@ export default function App(){
     {screen==='guide'&&<GuideScreen onBack={()=>goBack('about')}/>}
     {screen==='profile'&&<ProfileScreen profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
     {trainerOpen&&<TrainerModal onClose={()=>setTrainerOpen(false)} onWorkout={()=>{setTrainerOpen(false);navigate('coach-workout');}}/>}
-    {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession}/>}
+    {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession} onSync={syncGymOutbox}/>}
     {screen==='why'&&<WhyScreen onBack={()=>goBack('home')}/>}
     <FeedNotificationBridge userId={profile?.id} isBoss={isBoss} onOpenFeed={()=>navigate('feed')}/>
     {screen!=='coach-workout'&&screen!=='forma100'&&<BottomNav screen={screen} onNavigate={navigate}/>}
