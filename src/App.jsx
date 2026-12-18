@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DesktopNav, DesktopDashboard, DesktopNutrition, DesktopPersonalDetails, useDesktopViewport } from './DesktopWorkspace.jsx';
+const DesktopPlanner=lazy(()=>import('./DesktopPlanner.jsx'));
 import { supabase } from './supabase.js';
 import {useFeedEvents} from './use-feed-events.js';
 import BrandWordmark from './BrandWordmark.jsx';
@@ -878,6 +880,7 @@ function resetWebPageScroll(){
 }
 
 export default function App(){
+  const desktop=useDesktopViewport(!Capacitor.isNativePlatform());
   const [authSession,setAuthSession]=useState(()=>isPasswordRecoveryUrl()?null:readStoredSession(localStorage));
   const authRef=useRef(authSession);
   const [readyUser,setReadyUser]=useState(null);
@@ -1808,11 +1811,13 @@ export default function App(){
   if(!authSession)return <AuthScreen initialNotice={authNotice}/>;
   // Cached data remains available even if a background request fails.
 
-  return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}`}>
-    {screen==='home'&&<Home onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkStatus==='offline'?'Без связи · локальные данные':syncProblem} onSyncOffline={()=>{void syncGymOutbox(authRef.current).then(()=>loadData(true,authRef.current));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+  return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}${desktop?' forma-desktop':''}`}>
+    {desktop&&<DesktopNav screen={screen} profile={profile} onNavigate={navigate}/>}
+    {screen==='planner'&&<Suspense fallback={<main className="sub-screen fd-screen">Загружаем календарь…</main>}><DesktopPlanner key={userId} userId={userId} profile={profile} members={members} schedule={schedule} initialDate={selectedDateKey} onLegacySave={savePlan} onLegacyDelete={deletePlan} onOpenGym={()=>navigate('coach-workout')} onBack={()=>goBack('home')}/></Suspense>}
+    {screen==='home'&&<Home desktop={desktop} userId={userId} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkStatus==='offline'?'Без связи · локальные данные':syncProblem} onSyncOffline={()=>{void syncGymOutbox(authRef.current).then(()=>loadData(true,authRef.current));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
-    {screen==='challenges'&&<Challenges key={userId} userId={userId} today={programToday}
+    {screen==='challenges'&&<Challenges desktop={desktop} members={members} key={userId} userId={userId} today={programToday}
       sessions={numberedSessions} steps={dailySteps} program={program} onBack={()=>goBack('home')}
       onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='forma100'&&program.baseline&&<Forma100 key={userId} userId={userId} baseline={program.baseline}
@@ -1823,7 +1828,7 @@ export default function App(){
     {screen==='history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession}/>}
     {screen.startsWith('history-')&&screen!=='steps-history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession} filterType={screen.slice(8)}/>}
     {screen==='steps-history'&&<StepsHistoryV17 dailySteps={dailySteps} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
-    {screen==='stats'&&<StatisticsV17 sessions={numberedSessions} dailySteps={dailySteps} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
+    {screen==='stats'&&<StatisticsV17 desktop={desktop} userId={userId} onProfile={()=>navigate('profile')} sessions={numberedSessions} dailySteps={dailySteps} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
     {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>}
     {screen==='feed'&&<FeedScreen key={userId} userId={userId}/>}
     {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType} favoriteIds={favoriteIds} onFavorite={toggleFavorite}/>}
@@ -1846,12 +1851,12 @@ export default function App(){
     {screen==='hike-history'&&<HikeHistory sessions={numberedSessions.filter(s=>s.type==='hike'&&isHistorySession(s))} onBack={()=>goBack('hike')}/>}
     {screen==='about'&&<AboutScreen onGuide={()=>navigate('guide')}/>}
     {screen==='guide'&&<GuideScreen onBack={()=>goBack('about')}/>}
-    {screen==='profile'&&<ProfileScreen profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
+    {screen==='profile'&&<ProfileScreen desktop={desktop} userId={userId} onPlanner={()=>navigate('planner')} onStats={()=>navigate('stats')} profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
     {trainerOpen&&<TrainerModal onClose={()=>setTrainerOpen(false)} onWorkout={()=>{setTrainerOpen(false);navigate('coach-workout');}}/>}
     {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession} onSync={syncGymOutbox}/>}
     {screen==='why'&&<WhyScreen onBack={()=>goBack('home')}/>}
     <FeedNotificationBridge userId={profile?.id} isBoss={isBoss} onOpenFeed={()=>navigate('feed')}/>
-    {screen!=='coach-workout'&&screen!=='forma100'&&<BottomNav screen={screen} onNavigate={navigate}/>}
+    {!desktop&&screen!=='coach-workout'&&screen!=='forma100'&&<BottomNav screen={screen} onNavigate={navigate}/>}
   </div>;
 }
 
@@ -1865,7 +1870,7 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
+function Home({desktop,userId,onNavigate,onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [calendarOpen,setCalendarOpen]=useState(false);
@@ -1884,6 +1889,7 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
   const averageSteps30=stepAverageSource.length?Math.round(stepAverageSource.reduce((sum,x)=>sum+Number(x.steps||0),0)/stepAverageSource.length):0;
 
   return <main className="main-screen home-no-scroll">
+    {desktop?<DesktopDashboard userId={userId} profile={profile} schedule={schedule} sessions={sessions} dailySteps={dailySteps} today={todayKey} monthWorkouts={monthWorkouts} streak={streak} season={season} programDay={programDay} onNavigate={onNavigate} onOpenWorkout={onOpenWorkout} onOpenPlan={date=>{setSelectedDateKey(date);onNavigate('planner');}} onPoints={()=>setPointsOpen(true)} onOpenSteps={onOpenSteps} onOpenFeed={onOpenFeed} onTrainer={onTrainer} notificationControl={<><FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>{isBoss&&<button type="button" className="admin-bell" aria-label="Личные уведомления" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}}><BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}</button>}</>} favoriteActions={ACTIVITIES.filter(a=>favoriteIds.includes(a.id)).map(a=>({...a,open:()=>onOpenFavorite(a.id)}))} syncNotice={syncNotice} onSyncOffline={onSyncOffline} saveNotice={saveNotice}/>:<>
     <header className="topbar home-topbar">
       <div className="home-notification-actions home-notifications-wide">
         <Brand compact/>
@@ -1970,7 +1976,7 @@ function Home({onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays
     </div>
     <button className="gradient-button workout-cta" onClick={onOpenWorkout}><span>＋</span>Добавить тренировку<b>›</b></button>
     {syncNotice&&<button type="button" className="offline-sync-notice" onClick={onSyncOffline} role="status">{syncNotice} · обновить</button>}
-    {saveNotice&&!syncNotice&&<div className="save-toast">✓ {saveNotice}</div>}
+    {saveNotice&&!syncNotice&&<div className="save-toast">✓ {saveNotice}</div>}</>}
 
     {notificationsOpen&&<div className="modal-backdrop" onClick={()=>setNotificationsOpen(false)}>
       <section className="admin-notifications-modal" onClick={e=>e.stopPropagation()}>
@@ -2122,19 +2128,21 @@ function AdminUsersPanel(){
   </section>;
 }
 
-function ProfileScreen({profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged}){
+function ProfileScreen({desktop,userId,onPlanner,onStats,profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged}){
  const [weight,setWeight]=useState(profile?.body_weight_kg==null?'':String(profile.body_weight_kg));
  const [weightNotice,setWeightNotice]=useState(''),[password,setPassword]=useState(''),[passwordNotice,setPasswordNotice]=useState('');
  async function saveWeight(e){e.preventDefault();const value=Number(String(weight).replace(',','.'));if(!Number.isFinite(value)||value<20||value>400){setWeightNotice('Укажи вес от 20 до 400 кг.');return;}
  const {error}=await supabase.rpc('set_body_weight_kg',{p_weight:value});setWeightNotice(error?'Не удалось сохранить вес.':'Вес сохранён.');if(!error)onWeightChanged(value);}
  async function savePassword(e){e.preventDefault();if(password.length<8){setPasswordNotice('Минимум 8 символов.');return;}const {error}=await supabase.auth.updateUser({password});setPasswordNotice(error?'Не удалось сменить пароль.':'Пароль обновлён.');if(!error)setPassword('');}
  return <main className="tab-screen about-screen"><button className="back-button" onClick={onBack}>‹</button><h1>Мой профиль</h1>
+ <div className="fd-profile-actions"><button type="button" className="secondary-dark" onClick={onPlanner}>План тренировок</button>{desktop&&<button type="button" className="secondary-dark" onClick={onStats}>Статистика</button>}</div>
  <ProfileAvatarEditor profile={profile} onChanged={onAvatarChanged}/>
  <ProfileName profile={profile} onChanged={onNameChanged}/>
  <section className="glass-card" style={{padding:16,marginBottom:12}}><h2>Контакты</h2><p>{email||'Почта не указана'}</p><small>Для изменения почты используйте подтверждение через настройки аккаунта.</small></section>
  <form className="glass-card" onSubmit={saveWeight} style={{padding:16,marginBottom:12}}><h2>Вес тела</h2><label>Собственный вес, кг <input type="number" min="20" max="400" step="0.1" value={weight} onChange={e=>setWeight(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:10}}/></label><button type="submit" className="secondary-button">Сохранить вес</button>{weightNotice&&<p role="status">{weightNotice}</p>}</form>
  <form className="glass-card" onSubmit={savePassword} style={{padding:16,marginBottom:12}}><h2>Безопасность</h2><label>Новый пароль <input type="password" autoComplete="new-password" minLength="8" value={password} onChange={e=>setPassword(e.target.value)}/></label><button type="submit" className="secondary-button">Сменить пароль</button>{passwordNotice&&<p role="status">{passwordNotice}</p>}</form>
  <section className="glass-card" style={{padding:16,marginBottom:12}}><h2>Подписки</h2><p>Информация о подписке тренера и доступных возможностях.</p></section>
+ {desktop&&<><DesktopPersonalDetails userId={userId}/><DesktopNutrition userId={userId} profile={profile}/></>}
  {isBoss&&<AdminUsersPanel/>}
  </main>;
 }
@@ -3322,7 +3330,7 @@ function HookahHistoryFullscreen({hookahEvents,hookahStartedOn,hookahProgramStar
   </div>;
 }
 
-function StatisticsV17({sessions,dailySteps,profile,memberCount,onOpenMembers,onOpenHistory,onOpenSteps}){
+function StatisticsV17({desktop,userId,onProfile,sessions,dailySteps,profile,memberCount,onOpenMembers,onOpenHistory,onOpenSteps}){
   const [range,setRange]=useState('30d');
   const [customStart,setCustomStart]=useState(localDateKey(addDays(new Date(),-30)));
   const [customEnd,setCustomEnd]=useState(localDateKey());
@@ -3392,6 +3400,7 @@ function StatisticsV17({sessions,dailySteps,profile,memberCount,onOpenMembers,on
       {Number(profile?.seriesCount||0)>0&&<article className="series-stat-card-v110 photo-stat-card"><img className="forma-card-image" src={seriesPhoto} alt="" aria-hidden="true" loading="lazy" draggable="false"/><small>Серии сезона</small><strong>{profile.seriesCount}</strong><em>закрыто полностью</em></article>}
       {!gym&&!compact.length&&!(profile?.seriesCount>0)&&<div className="empty-state stat-empty-v17">В выбранном периоде пока нет активности.</div>}
     </div>
+    {desktop&&<DesktopNutrition userId={userId} profile={profile} onProfile={onProfile} summaryOnly/>}
   </main>;
 }
 

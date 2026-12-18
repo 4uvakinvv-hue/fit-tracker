@@ -5,6 +5,7 @@ import './styles.css';
 import './gym-screen.css';
 import './challenges.css';
 import './web-viewport.css';
+import './desktop-workspace.css';
 
 createRoot(document.getElementById('root')).render(<App />);
 

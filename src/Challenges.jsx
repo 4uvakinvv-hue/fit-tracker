@@ -1,3 +1,4 @@
+import {DesktopChallengeReports} from './DesktopWorkspace.jsx';
 import {useEffect,useRef,useState} from 'react';
 import {supabase} from './supabase.js';
 import {challengeCatalog,challengeProgress,challengeCompanions,forma100Day,forma100Days} from './challenge-progress.js';
@@ -10,7 +11,7 @@ const statusLabels={active:'В процессе',complete:'Пройден',faile
 const attemptFields='id,challenge,mode,start_on,stopped_on,days,revision,created_at';
 const programTitle='FORMA 100%';
 
-export default function Challenges({userId,today,sessions,steps,program,onOpenProgram,onBack}){
+export default function Challenges({desktop,members,userId,today,sessions,steps,program,onOpenProgram,onBack}){
  const [attempts,setAttempts]=useState(null);
  const [tab,setTab]=useState('catalog');
  const [selected,setSelected]=useState(null);
@@ -114,6 +115,7 @@ export default function Challenges({userId,today,sessions,steps,program,onOpenPr
     </>}
     {attempts===null&&!error&&<p role="status">Загружаем челленджи…</p>}
    </>}
+  {desktop&&!selected&&<DesktopChallengeReports userId={userId} members={members}/>}
  </main>;
 }
 
