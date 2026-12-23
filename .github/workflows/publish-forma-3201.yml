@@ -1,0 +1,80 @@
+name: Publish approved signed FORMA 3.2 (3201)
+on:
+  push:
+    branches: ['publish/forma-3.2-3201']
+    paths: ['.github/workflows/publish-forma-3201.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: forma-signed-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/publish/forma-3.2-3201' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: 4uvakinvv-hue/fit-tracker
+      EXPECTED_ARCHIVE_SHA: 0fdcc1405ccf6503374c7c8d8385d69b0fbcf0e434477fd1a384d90f9edc083b
+      EXPECTED_CERT: 4367c4c345e8bd7f9a88cc902d6b48032e8608a1f43805733e9578deefa8d5bc
+    steps:
+      - name: Verify the exact previously tested APK and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p incoming old check
+          gh api -H 'Accept: application/vnd.github+json' /repos/$GH_REPO/actions/artifacts/17650310101/zip > incoming/verified.zip
+          echo "$EXPECTED_ARCHIVE_SHA  incoming/verified.zip" | sha256sum --check
+          unzip -p incoming/verified.zip forma-rustore-v3.2.apk > forma-android.apk
+          export EXPECTED_SHA=$(sha256sum forma-android.apk | cut -d ' ' -f1)
+          echo "Verified APK sha256: $EXPECTED_SHA"
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          cert() {
+            "$bt/apksigner" verify --print-certs "$1" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p'
+          }
+          badging() {
+            "$bt/aapt" dump badging "$1" | (head -n 1; cat >/dev/null)
+          }
+          [[ "$(cert forma-android.apk)" == "$EXPECTED_CERT" ]]
+          badging forma-android.apk | grep -F "name='ru.forma.app' versionCode='3201' versionName='3.2'"
+          gh release download android-signed-current --pattern forma-android.apk --dir old
+          [[ "$(cert old/forma-android.apk)" == "$EXPECTED_CERT" ]]
+          prior=$(badging old/forma-android.apk)
+          echo "$prior" | grep -F "name='ru.forma.app'"
+          prior_code=$(echo "$prior" | sed -nE "s/^package:.*versionCode='([0-9]+)'.*/\1/p")
+          [[ "$prior_code" =~ ^[0-9]+$ ]]
+          if (( prior_code == 3201 )); then
+            cmp forma-android.apk old/forma-android.apk
+          elif (( prior_code < 3201 )); then
+            # The prior channel is intentionally kept available until the new APK is verified.
+            if ! gh release upload android-signed-current forma-android.apk --clobber; then
+              echo 'Upload failed; restoring prior signed APK.'
+              gh release upload android-signed-current old/forma-android.apk --clobber
+              exit 1
+            fi
+          else
+            echo 'Refusing to overwrite newer version.'
+            exit 1
+          fi
+          gh release download android-signed-current --pattern forma-android.apk --dir check
+          cmp forma-android.apk check/forma-android.apk
+          python - <<'PY'
+          import json, os, datetime
+          manifest = {
+              'versionName': '3.2', 'versionCode': 3201, 'packageId': 'ru.forma.app',
+              'signerSha256': os.environ['EXPECTED_CERT'], 'apkSha256': os.environ['EXPECTED_SHA'],
+              'apkUrl': 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk',
+              'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+          }
+          with open('forma-update.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, indent=2)
+          PY
+          for n in 1 2 3; do
+            if gh release upload android-signed-current forma-update.json --clobber; then break; fi
+            if [[ "$n" == 3 ]]; then exit 1; fi
+            sleep 3
+          done
+          gh release download android-signed-current --pattern forma-update.json --dir check
+          cmp forma-update.json check/forma-update.json
+          echo 'Verified stable release and manifest for 3.2 code 3201.'
