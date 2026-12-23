@@ -1450,6 +1450,13 @@
   min-height:0;
 }
 .app-shell-dark>.sub-screen{overflow-y:auto;overscroll-behavior:contain}
+/* Profile is a tab-screen, but unlike the compact dashboard it contains long forms.
+   The native shell clips overflow: allow the profile main itself to scroll. */
+.app-shell-dark:not(.web-shell).screen-profile>.tab-screen.about-screen{
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior-y:contain;
+}
 .app-shell-dark>.home-no-scroll{
   overflow:hidden;
   display:flex;
