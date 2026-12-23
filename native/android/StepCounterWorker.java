@@ -12,14 +12,13 @@ import android.os.HandlerThread;
 import android.os.Build;
 
 import androidx.core.content.ContextCompat;
-
 import androidx.annotation.NonNull;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class StepCounterWorker extends Worker {
   public StepCounterWorker(@NonNull Context context,@NonNull WorkerParameters params){super(context,params);}
@@ -27,11 +26,14 @@ public class StepCounterWorker extends Worker {
   @NonNull
   @Override
   public Result doWork(){
+    Context context=getApplicationContext();
     if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q &&
-      ContextCompat.checkSelfPermission(getApplicationContext(),Manifest.permission.ACTIVITY_RECOGNITION)!=PackageManager.PERMISSION_GRANTED){
+      ContextCompat.checkSelfPermission(context,Manifest.permission.ACTIVITY_RECOGNITION)!=PackageManager.PERMISSION_GRANTED){
       return Result.success();
     }
-    SensorManager manager=(SensorManager)getApplicationContext().getSystemService(Context.SENSOR_SERVICE);
+    StepCounterStore.Binding binding=StepCounterStore.activeBinding(context);
+    if(binding==null)return Result.success();
+    SensorManager manager=(SensorManager)context.getSystemService(Context.SENSOR_SERVICE);
     if(manager==null)return Result.success();
     Sensor sensor=manager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
     if(sensor==null)return Result.success();
@@ -39,29 +41,33 @@ public class StepCounterWorker extends Worker {
     HandlerThread thread=new HandlerThread("FormaStepCounterWorker");
     thread.start();
     CountDownLatch latch=new CountDownLatch(1);
-    AtomicLong value=new AtomicLong(-1L);
-
+    AtomicBoolean failed=new AtomicBoolean(false);
     SensorEventListener listener=new SensorEventListener(){
       @Override public void onSensorChanged(SensorEvent event){
-        if(event.sensor.getType()==Sensor.TYPE_STEP_COUNTER){
-          value.set(Math.max(0L,Math.round(event.values[0])));
-          latch.countDown();
-        }
+        if(event.sensor.getType()!=Sensor.TYPE_STEP_COUNTER)return;
+        try{
+          if(Float.isFinite(event.values[0])&&event.values[0]>=0f){
+            // Preserve event timestamp, and commit inside this callback before
+            // another listener can re-order a raw reading.
+            StepCounterStore.update(context,binding,Math.round((double)event.values[0]),event.timestamp);
+          }
+        }catch(RuntimeException e){failed.set(true);}
+        finally{latch.countDown();}
       }
       @Override public void onAccuracyChanged(Sensor sensor,int accuracy){}
     };
 
     try{
-      manager.registerListener(listener,sensor,SensorManager.SENSOR_DELAY_NORMAL,new Handler(thread.getLooper()));
-      latch.await(3,TimeUnit.SECONDS);
-      long counter=value.get();
-      if(counter>=0)StepCounterStore.update(getApplicationContext(),counter,0);
+      if(manager.registerListener(listener,sensor,SensorManager.SENSOR_DELAY_NORMAL,new Handler(thread.getLooper()))){
+        latch.await(10,TimeUnit.SECONDS);
+      }
     }catch(InterruptedException e){
       Thread.currentThread().interrupt();
+      return Result.retry();
     }finally{
       manager.unregisterListener(listener);
       thread.quitSafely();
     }
-    return Result.success();
+    return failed.get()?Result.retry():Result.success();
   }
 }

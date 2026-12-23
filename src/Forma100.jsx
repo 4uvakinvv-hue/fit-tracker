@@ -7,14 +7,19 @@ const baselineFields='measured_on,weight_kg,source';
 export function useForma100(userId){
  const [state,setState]=useState(null);
  async function reload(active=()=>true){
-  if(!userId)return;
+  if(!userId||navigator.onLine===false)return;
   const {data,error}=await supabase.from('forma100_baselines').select(baselineFields).eq('user_id',userId).maybeSingle();
   if(active())setState({userId,baseline:data,error});
  }
  useEffect(()=>{
-  let active=true;
-  reload(()=>active).catch(()=>{if(active)setState({userId,error:true});});
-  return ()=>{active=false;};
+  let active=true,busy=false;
+  const refresh=async()=>{if(busy||navigator.onLine===false)return;busy=true;
+    try{await reload(()=>active);}catch{if(active)setState(prev=>prev?.userId===userId?{...prev,error:true}:{userId,error:true});}
+    finally{busy=false;}
+  };
+  if(navigator.onLine===false)setState(prev=>prev?.userId===userId?prev:{userId,error:true});
+  void refresh();window.addEventListener('online',refresh);
+  return ()=>{active=false;window.removeEventListener('online',refresh);};
  },[userId]);
  async function join(weight){
   const {error}=await supabase.from('forma100_baselines').insert({weight_kg:weight});

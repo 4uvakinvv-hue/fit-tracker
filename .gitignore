@@ -11,3 +11,5 @@ scratch-ui/
 
 # Generated from branding/forma-icon-source.webp by prepare-icons.py
 public/icons/
+
+/android/

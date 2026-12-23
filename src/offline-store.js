@@ -1,3 +1,4 @@
+import {workoutPlanStatus} from './workout-sync.js';
 // Device-only storage, isolated by account. No separate copy of auth tokens.
 export const AUTH_STORAGE_KEY='sb-osxxmmutwehabkvylkki-auth-token';
 const key=(user,part)=>'forma:offline:v1:'+user+':'+part;
@@ -71,7 +72,7 @@ export function overlaySchedule(server,items){
  const result={...server};
  for(const item of items.filter(x=>x.kind==='session')){
   const row=item.row,old=result[row.date];
-  if(!old?.updatedAt||new Date(old.updatedAt).getTime()<=Date.parse(item.queuedAt))result[row.date]={type:row.type,status:'completed',customTitle:row.title||'',updatedAt:item.queuedAt};
+  if(!old?.updatedAt||new Date(old.updatedAt).getTime()<=Date.parse(item.queuedAt))result[row.date]={type:row.type,status:workoutPlanStatus(row),customTitle:row.title||'',updatedAt:item.queuedAt};
  }
  return result;
 }

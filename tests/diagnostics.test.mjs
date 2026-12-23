@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDiagnostics,diagnosticDevice} from '../src/diagnostics.js';
+const isoStart=Date.parse('2026-12-23T09:00:00Z');
+const metadata={platform:'android',os:'android',version:'2.7'};
+const url='https://fixture.invalid';
+const reportSink=()=>{
+  const reports=[];
+  return {reports,async send(user,report){reports.push({user,report});return true;}};
+};
+
+test('diagnostics only transmits bounded aggregate metrics and no URL, token or body', async()=>{
+  let t=isoStart;
+  const d=createDiagnostics({now:()=>t});
+  d.setContext('u1',metadata);
+  const responses=[200,400,409,'offline','abort',200];
+  const wrapped=d.makeFetch(async()=>{t+=50;const s=responses.shift();if(s==='offline')throw new Error('do not leak secret');if(s==='abort')throw new DOMException('Cancelled','AbortError');return new Response('',{status:s});});
+  await wrapped(url+'/rest/v1/profiles?private_name=don%27tpublish');
+  await wrapped(url+'/auth/v1/token?secret=token',{method:'POST',body:'sensitive'});
+  await wrapped(url+'/rest/v1/sessions',{method:'POST',headers:{Authorization:'Bearer dontpublish'},body:'private workout'});
+  await assert.rejects(wrapped(url+'/rest/v1/daily_steps',{method:'POST'}));
+  await assert.rejects(wrapped(url+'/rest/v1/plans',{method:'GET'}));
+  await wrapped(url+'/rest/v1/rpc/forma_report_diagnostics_v1',{method:'POST'});
+  d.markRetry('u1');d.markSync('u1',{queueCount:2,confirmed:true});
+  const sink=reportSink();assert.equal(await d.flush('u1',sink.send),true);
+  const r=sink.reports[0].report;
+  assert.equal(r.requests,5);assert.equal(r.failed,3);assert.equal(r.cancelled,1);assert.equal(r.auth_errors,1);assert.equal(r.save_errors,2);assert.equal(r.network_errors,1);
+  assert.equal(r.retries,1);assert.equal(r.total_ms,250);assert.equal(r.max_ms,50);assert.equal(r.queue_count,2);
+  assert.deepEqual(r.statuses,{'200':1,'400':1,'409':1});
+  assert.equal(r.last_ok_at,new Date(isoStart+50).toISOString());
+  for(const secret of ['fixture.invalid','private_name','sensitive','dontpublish','private workout','secret','User-Agent'])assert.ok(!JSON.stringify(r).includes(secret));
+});
+test('account switches exclude in-flight metrics; unknown local queue remains null',async()=>{
+  let t=isoStart,finish;const d=createDiagnostics({now:()=>t});
+  d.setContext('first',metadata);
+  const f=d.makeFetch(()=>new Promise(r=>finish=r));
+  const pending=f(url+'/auth/v1/token');
+  d.setContext('second',metadata);t+=15;
+  finish(new Response('',{status:400}));await pending;
+  d.markSync('first',{queueCount:0,confirmed:true});
+  d.markRetry('second');
+  const sink=reportSink();
+  assert.equal(await d.flush('first',sink.send),false);
+  assert.equal(await d.flush('second',sink.send),true);
+  assert.equal(sink.reports[0].report.requests,0);
+  assert.equal(sink.reports[0].report.queue_count,null);
+  assert.equal(sink.reports[0].report.last_sync_at,null);
+  d.setContext(null);assert.equal(await d.flush('second',sink.send),false);
+});
+test('offline, throttling, single-flight, retry backoff and report window preserve counters',async()=>{
+  let t=isoStart,online=false;
+  const d=createDiagnostics({now:()=>t,isOnline:()=>online});
+  d.setContext('u1',metadata);d.markRetry('u1');
+  const sink=reportSink();
+  assert.equal(await d.flush('u1',sink.send),false);
+  online=true;let done,first;
+  const inFlight=d.flush('u1',async(_user,report)=>{first=report;return new Promise(r=>done=r);});
+  assert.equal(first.retries,1);
+  d.markRetry('u1');
+  assert.equal(await d.flush('u1',sink.send),false);
+  done(false);assert.equal(await inFlight,false);
+  t+=599999;assert.equal(await d.flush('u1',sink.send),false);
+  t+=1;assert.equal(await d.flush('u1',sink.send),true);
+  assert.equal(sink.reports[0].report.retries,2);
+  assert.equal(sink.reports[0].report.span_seconds,600);
+  d.markSync('u1',{queueCount:0});
+  assert.equal(await d.flush('u1',sink.send),false);
+  t+=600000;assert.equal(await d.flush('u1',sink.send),true);
+  assert.equal(sink.reports[1].report.queue_count,0);
+});
+test('device info is coarse, version strings cannot contain arbitrary content',async()=>{
+  assert.deepEqual(diagnosticDevice('web','Mozilla/5.0 (Windows NT 10.0; Win64; x64) custom model 12345'),{platform:'web',os:'windows'});
+  assert.deepEqual(diagnosticDevice('android','model secret identifier'),{platform:'android',os:'android'});
+  const d=createDiagnostics();d.setContext('u',{version:'password:hunter',platform:'private-device',os:'some private ID'});d.markRetry('u');
+  const sink=reportSink();await d.flush('u',sink.send);
+  assert.equal(sink.reports[0].report.version,null);
+  assert.equal(sink.reports[0].report.platform,'web');
+  assert.equal(sink.reports[0].report.os,'unknown');
+});
+
+test('persisted throttle prevents repeated reports upon app reload on one account',async()=>{
+  let t=isoStart;
+  const map=new Map(),storage=()=>({getItem:key=>map.get(key),setItem:(key,val)=>map.set(key,val)});
+  const sink=reportSink();
+  let d=createDiagnostics({now:()=>t,storage});d.setContext('u',metadata);d.markRetry('u');
+  assert.equal(await d.flush('u',sink.send),true);
+  d=createDiagnostics({now:()=>t,storage});d.setContext('u',metadata);d.markRetry('u');
+  assert.equal(await d.flush('u',sink.send),false);
+  t+=600000;
+  assert.equal(await d.flush('u',sink.send),true);
+  assert.equal(sink.reports.length,2);
+});

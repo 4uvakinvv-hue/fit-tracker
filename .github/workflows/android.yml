@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       rustore_version_code:
-        description: "RuStore versionCode (leave empty for the existing GitHub build)"
+        description: "RuStore versionCode, verified higher than the last submitted build (empty = test debug artifact)"
         required: false
         type: string
+      publish_signed:
+        description: "Publish the verified signed download (main only, after owner approval)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,14 +24,14 @@ concurrency:
 
 jobs:
   android:
-    name: ${{ matrix.channel == 'rustore' && 'Signed RuStore APK' || 'GitHub APK and AAB' }}
+    name: ${{ matrix.channel == 'rustore' && 'Signed RuStore APK' || 'Debug test artifact (not published)' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        channel: ${{ fromJSON(github.event_name == 'push' && '["github","rustore"]' || (inputs.rustore_version_code != '' && '["rustore"]' || '["github"]')) }}
+        channel: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.rustore_version_code != '' && '["rustore"]' || '["github"]') }}
     env:
-      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && (inputs.rustore_version_code || '2701') || '' }}
+      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && inputs.rustore_version_code || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +52,9 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Run regression tests
+        run: npm test
+
       - name: Build web app
         run: npm run build
 
@@ -64,15 +72,17 @@ jobs:
           sed -i '/dependencies {/a\    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
           mkdir -p android/app/src/main/java/ru/forma/app
           cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
+          cp native/android/AppUpdateInfoPlugin.java android/app/src/main/java/ru/forma/app/AppUpdateInfoPlugin.java
           cp native/android/StepCounterPlugin.java android/app/src/main/java/ru/forma/app/StepCounterPlugin.java
           cp native/android/StepCounterStore.java android/app/src/main/java/ru/forma/app/StepCounterStore.java
+          cp native/android/StepCounterAccumulator.java android/app/src/main/java/ru/forma/app/StepCounterAccumulator.java
           cp native/android/StepCounterWorker.java android/app/src/main/java/ru/forma/app/StepCounterWorker.java
           cp native/android/FlaneuringStore.java android/app/src/main/java/ru/forma/app/FlaneuringStore.java
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
           sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
-          sed -i 's/versionCode 1/versionCode 2700/' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "2.7"/' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 3100/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "3.1"/' android/app/build.gradle
 
       - name: Build and sign RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
@@ -108,28 +118,28 @@ jobs:
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$build_tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$key_dir/aligned.apk"
           "$build_tools/apksigner" sign --ks "$key_dir/forma-release.p12" --ks-key-alias forma-release \
-            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v2.7.apk "$key_dir/aligned.apk"
-          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v2.7.apk)
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v3.1.apk "$key_dir/aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v3.1.apk)
           printf '%s\n' "$verification"
           apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
           [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
-          "$build_tools/aapt" dump badging forma-rustore-v2.7.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='2.7'"
+          "$build_tools/aapt" dump badging forma-rustore-v3.1.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.1'"
 
       - name: Upload RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
         uses: actions/upload-artifact@v4
         with:
-          name: forma-rustore-v2.7-${{ env.RUSTORE_VERSION_CODE }}
-          path: forma-rustore-v2.7.apk
+          name: forma-rustore-v3.1-${{ env.RUSTORE_VERSION_CODE }}
+          path: forma-rustore-v3.1.apk
           if-no-files-found: error
 
       - name: Publish stable signed Android download
-        if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE != ''
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_signed == true && env.RUSTORE_VERSION_CODE != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cp forma-rustore-v2.7.apk forma-android.apk
+          cp forma-rustore-v3.1.apk forma-android.apk
           previous_dir=$(mktemp -d)
           trap 'rm -rf "$previous_dir"' EXIT
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
@@ -138,12 +148,31 @@ jobs:
             previous_cert=$("$build_tools/apksigner" verify --print-certs "$previous_dir/forma-android.apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
             next_cert=$("$build_tools/apksigner" verify --print-certs forma-android.apk | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
             [[ -n "$previous_cert" && "$previous_cert" == "$next_cert" ]] || { echo '::error::Signed channel certificate mismatch'; exit 1; }
+            "$build_tools/aapt" dump badging "$previous_dir/forma-android.apk" | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app'"
             previous_code=$("$build_tools/aapt" dump badging "$previous_dir/forma-android.apk" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
-            [[ "$previous_code" =~ ^[0-9]+$ ]] && (( RUSTORE_VERSION_CODE >= previous_code )) || { echo '::error::Signed channel version downgrade'; exit 1; }
+            [[ "$previous_code" =~ ^[0-9]+$ ]] && (( RUSTORE_VERSION_CODE > previous_code )) || { echo '::error::Signed channel version downgrade'; exit 1; }
             gh release upload android-signed-current forma-android.apk --clobber
           else
             gh release create android-signed-current forma-android.apk --title 'FORMA Android — подписанная актуальная версия' --notes 'Стабильный канал с подписью RuStore. Сборки с другой подписью не обновляются поверх этой версии.' --prerelease
           fi
+          # Never announce a release until the actual stable APK is re-downloaded and verified.
+          mkdir -p "$previous_dir/confirmed"
+          gh release download android-signed-current --pattern forma-android.apk --dir "$previous_dir/confirmed"
+          cmp forma-android.apk "$previous_dir/confirmed/forma-android.apk"
+          signer=$("$build_tools/apksigner" verify --print-certs "$previous_dir/confirmed/forma-android.apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+          [[ "$signer" =~ ^[[:xdigit:]]{64}$ ]] || exit 1
+          export SIGNER_DIGEST="$signer" APK_DIGEST="$(sha256sum forma-android.apk | cut -d ' ' -f1)"
+          python - <<'PY_RELEASE'
+          import json, os, datetime
+          version=json.load(open('package.json'))['version']
+          manifest={'versionName':version,'versionCode':int(os.environ['RUSTORE_VERSION_CODE']),
+                    'packageId':'ru.forma.app','signerSha256':os.environ['SIGNER_DIGEST'],
+                    'apkSha256':os.environ['APK_DIGEST'],
+                    'apkUrl':'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk',
+                    'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
+          with open('forma-update.json','w',encoding='utf-8') as f:json.dump(manifest,f,indent=2)
+          PY_RELEASE
+          gh release upload android-signed-current forma-update.json --clobber
 
       - name: Build APK
         if: env.RUSTORE_VERSION_CODE == ''
@@ -151,52 +180,18 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug bundleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v2.7.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.1.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v2.7.aab
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.1.aab
 
       - name: Upload workflow artifact
         if: env.RUSTORE_VERSION_CODE == ''
         uses: actions/upload-artifact@v4
         with:
-          name: forma-android
+          name: forma-android-debug-test
           path: |
-            android/app/build/outputs/apk/debug/forma-v2.7.apk
-            android/app/build/outputs/bundle/debug/forma-v2.7.aab
+            android/app/build/outputs/apk/debug/forma-v3.1.apk
+            android/app/build/outputs/bundle/debug/forma-v3.1.aab
 
-      - name: Publish versioned release
-        if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete android-v2.7 -y --cleanup-tag || true
-          gh release create android-v2.7 android/app/build/outputs/apk/debug/forma-v2.7.apk android/app/build/outputs/bundle/debug/forma-v2.7.aab --title "Форма Android 2.7" --notes "Forma 2.7: исправлены лента, прокрутка челленджей и нумерация инструкции. Для обновления Android должен принять подпись APK. Если подпись отличается, прежняя сборка остаётся доступной в своём канале." --prerelease
-
-      - name: Publish stable Android download
-        if: github.ref == 'refs/heads/main' && env.RUSTORE_VERSION_CODE == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          next_apk=android/app/build/outputs/apk/debug/forma-android.apk
-          previous_dir=$(mktemp -d)
-          trap 'rm -rf "$previous_dir"' EXIT
-          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-
-          signing_fingerprint() {
-            "$build_tools/apksigner" verify --print-certs "$1" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p'
-          }
-
-          if ! gh release download android-current --pattern forma-android.apk --dir "$previous_dir"; then
-            echo '::warning::Could not verify the installed Android channel. Keeping the current download.'
-            exit 0
-          fi
-          previous_cert=$(signing_fingerprint "$previous_dir/forma-android.apk")
-          next_cert=$(signing_fingerprint "$next_apk")
-          if [[ -z "$previous_cert" || "$next_cert" != "$previous_cert" ]]; then
-            echo '::warning::The signing certificate changed. Keeping the current Android download for existing installations.'
-            exit 0
-          fi
-
-          gh release delete android-current -y --cleanup-tag
-          gh release create android-current "$next_apk" --title "Форма Android — актуальная версия" --notes "Актуальная Forma 2.7: исправления ленты, челленджей и инструкции." --prerelease
+      # Debug builds use a different key and are not user updates.
+      # Keep the old android-current release untouched; only android-signed-current is the supported update channel.

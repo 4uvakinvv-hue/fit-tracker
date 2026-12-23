@@ -1,10 +1,16 @@
+import {useAppUpdate} from './use-app-update.js';
+import AdminDiagnostics from './AdminDiagnostics.jsx';
+import {diagnostics,diagnosticDevice} from './diagnostics.js';
+import {uploadWorkout,mapSavedPlan,createWorkoutRetryGate} from './workout-sync.js';
+import {feedEventDateLabel} from './feed-date.js';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DesktopNav, DesktopDashboard, DesktopNutrition, DesktopPersonalDetails, useDesktopViewport } from './DesktopWorkspace.jsx';
 const DesktopPlanner=lazy(()=>import('./DesktopPlanner.jsx'));
-import { supabase } from './supabase.js';
+import { supabase, getSharedSession } from './supabase.js';
+import {createSyncManager,createReadApi,classifySyncError,networkNotice} from './sync-manager.js';
 import {useFeedEvents} from './use-feed-events.js';
 import BrandWordmark from './BrandWordmark.jsx';
-import {readStoredSession,readSnapshot,writeSnapshot,patchSnapshot,queueItems,enqueue,overlaySessions,overlayTemplates,overlaySchedule,drainOutbox,clearCoachCache} from './offline-store.js';
+import {readStoredSession,readSnapshot,patchSnapshot,queueItems,enqueue,overlaySessions,overlayTemplates,overlaySchedule,drainOutbox,clearCoachCache} from './offline-store.js';
 import {fetchCoachBundle} from './coach-offline.js';
 import {webPushSupported,enableAdminWebPush,isAdminWebPushActive,disableAdminWebPush,clearOtherAdminWebPush} from './admin-web-push.js';
 import Challenges from './Challenges.jsx';
@@ -18,7 +24,7 @@ import TrainerWorkout from './TrainerWorkout.jsx';
 import ProfileName from './ProfileName.jsx';
 import {ProfileAvatar,ProfileAvatarEditor} from './ProfileAvatar.jsx';
 import {rowVolume} from './coach-volume.js';
-import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, selectStepRows, nextHourly55 } from './steps-sync.js';
+import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, selectStepRows, nativeStepRows, changedStepRows, nextHourly55 } from './steps-sync.js';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { BackgroundGeolocation } from '@capgo/background-geolocation';
@@ -47,7 +53,11 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '2.7';
+const APP_VERSION = '3.1';
+async function sendDiagnosticReport(p_user_id,p_report){
+  const {data,error}=await supabase.rpc('forma_report_diagnostics_v1',{p_user_id,p_report});
+  return !error&&data===true;
+}
 const ANDROID_APK_URL = 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk';
 const IOS_INSTALL_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
 const AUTH_RECOVERY_REDIRECT_URL = 'https://4uvakinvv-hue.github.io/fit-tracker/';
@@ -368,16 +378,14 @@ function loadPendingGpsSessions(){
   }catch{return [];}
 }
 function persistPendingGpsSessions(list=[]){
-  try{
-    if(list.length)localStorage.setItem(GPS_PENDING_STORAGE_KEY,JSON.stringify(list));
-    else localStorage.removeItem(GPS_PENDING_STORAGE_KEY);
-  }catch{}
+  if(list.length)localStorage.setItem(GPS_PENDING_STORAGE_KEY,JSON.stringify(list));
+  else localStorage.removeItem(GPS_PENDING_STORAGE_KEY);
 }
 function queuePendingGpsSession(payload){
   const list=loadPendingGpsSessions();
   const id=payload?.draftId||payload?.id;
   const filtered=id?list.filter(x=>(x?.draftId||x?.id)!==id):list;
-  persistPendingGpsSessions([...filtered,payload].slice(-8));
+  persistPendingGpsSessions([...filtered,payload]);
 }
 function removePendingGpsSession(id){
   if(!id)return;
@@ -542,43 +550,6 @@ function hookahBonusState(events=[],todayKey=localDateKey()){
   return {eligible:weekCount<=2&&!used,used,weekCount};
 }
 
-function pointEvents(sessions,dailySteps=[],expeditionDays=[]){
-  const season=seasonMeta(),byDate=new Map();
-  function day(date){if(!byDate.has(date))byDate.set(date,{date,gpsBonus:0,createdAt:''});return byDate.get(date);}
-  sessions.filter(s=>isRatingSession(s)&&s.date>=season.start&&s.date<=season.end).forEach(s=>{const d=day(s.date);d.gpsBonus=Math.max(d.gpsBonus,gpsBonusForSession(s));d.createdAt=String(s.created_at||d.createdAt||'');});
-  dailySteps.filter(x=>x.date>=season.start&&x.date<=season.end&&Number(x.steps||0)>=15000).forEach(x=>day(x.date));
-  expeditionDays.filter(x=>x.verified!==false&&x.event_date>=season.start&&x.event_date<=season.end).forEach(x=>day(x.event_date));
-  const ordered=[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date)),events=[];
-  const cycleByDate=new Map(seriesTimeline(ratingActiveDates(sessions,dailySteps,expeditionDays),{start:season.start,end:localDateKey()}).timeline.map(entry=>[entry.date,entry]));
-  let streak=0,closed=0,prevCounted=null,recoveryDate=null,penaltyAnchor=null,sportBalance=0;
-  for(const d of ordered){
-    let recoveryActivity=false;
-    if(recoveryDate&&d.date===recoveryDate){
-      recoveryActivity=true;prevCounted=null;streak=0;penaltyAnchor=d.date;recoveryDate=null;
-    }else{
-      if(recoveryDate&&d.date>recoveryDate){penaltyAnchor=recoveryDate;prevCounted=null;streak=0;recoveryDate=null;}
-      if(penaltyAnchor){
-        const gap=daysBetween(penaltyAnchor,d.date),penalty=Math.max(gap-4,0);
-        if(penalty>0){const applied=Math.min(sportBalance,penalty);sportBalance-=applied;if(applied>0)events.push({id:'pause-'+d.date,date:d.date,delta:-applied,reasons:'Пауза: −1 за каждый день после трёх дней без активности'});}
-      }
-      if(prevCounted&&daysBetween(prevCounted,d.date)===1)streak+=1;else streak=1;
-      prevCounted=d.date;penaltyAnchor=d.date;
-    }
-    const cycle=cycleByDate.get(d.date);
-    if(cycle){streak=cycle.day;recoveryActivity=cycle.isRecovery;}
-    let streakBonus=recoveryActivity?0:Math.max(streak-1,0);
-    const delta=5+streakBonus+d.gpsBonus;sportBalance+=delta;
-    const reasons=['Активный день: +5'];
-    if(recoveryActivity)reasons.push('День восстановления · серия не продолжается');
-    else if(streakBonus)reasons.push('Серия '+streak+' дн.: +'+streakBonus);
-    if(d.gpsBonus)reasons.push('GPS-вело более 100 км: +5');
-    events.push({id:'activity-'+d.date,date:d.date,createdAt:d.createdAt,delta,reasons:reasons.join(' · ')});
-    if(!recoveryActivity&&streak===6){closed+=1;recoveryDate=localDateKey(addDays(dateFromKey(d.date),1));penaltyAnchor=recoveryDate;prevCounted=null;streak=0;}
-  }
-  const anchor=recoveryDate||penaltyAnchor;
-  if(anchor){const penalty=Math.max(daysBetween(anchor,localDateKey())-3,0),applied=Math.min(sportBalance,penalty);if(applied>0)events.push({id:'inactivity-'+localDateKey(),date:localDateKey(),delta:-applied,reasons:'Нет активности более трёх дней: −1 за день'});}
-  return events.sort((a,b)=>a.date.localeCompare(b.date)||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
-}
 function scoreHint(sessions,dailySteps=[],expeditionDays=[]){
   const state=streakState(sessions,dailySteps,expeditionDays);
   if(state.isRecovery)return 'Серия закрыта · сегодня восстановление';
@@ -887,7 +858,12 @@ export default function App(){
   const [networkStatus,setNetworkStatus]=useState('checking');
   const [pendingCount,setPendingCount]=useState(0);
   const [syncProblem,setSyncProblem]=useState('');
-  const queueBusy=useRef(false),refreshSequence=useRef(0);
+  const failedOutboxOwner=useRef(null);
+  const workoutRetry=useMemo(()=>createWorkoutRetryGate(),[]);
+  const queueBusy=useRef(false),refreshStatusSequence=useRef(0);
+  const sessionRevisionRef=useRef(null);
+  const syncManager=useMemo(()=>createSyncManager({isOnline:()=>navigator.onLine!==false}),[]);
+  const readApi=useMemo(()=>createReadApi(supabase),[]);
   const userId=authSession?.user.id;
   const [favoriteState,setFavoriteState]=useState(null);
   const favoriteIds=favoriteState?.userId===userId&&favoriteState ? favoriteState.ids : favoriteActivities(userId,localStorage);
@@ -903,6 +879,15 @@ export default function App(){
   }
 
   const [passwordRecovery,setPasswordRecovery]=useState(()=>isPasswordRecoveryUrl());
+  const appUpdate=useAppUpdate(passwordRecovery?null:userId,{onNewRelease:manifest=>void (async()=>{
+    // In-app update notices are always visible; system notifications respect
+    // the existing notification preference and Android permission.
+    try{
+      const {data,error}=await supabase.from('notification_settings').select('push_enabled').eq('user_id',userId).maybeSingle();
+      if(error||data?.push_enabled===false||authRef.current?.user?.id!==userId)return;
+      await showDeviceNotification('Новая версия FORMA '+manifest.versionName,'Открой ленту и нажми «Скачать обновление».',200000000+manifest.versionCode%100000000,'feed');
+    }catch{}
+  })()});
   const [authNotice,setAuthNotice]=useState('');
   const [profile,setProfile]=useState(null);
   const [members,setMembers]=useState([]);
@@ -945,12 +930,16 @@ export default function App(){
     let active=true,authEventSeen=false;
     const setSession=next=>{
       if(!active)return;
+      const oldId=authRef.current?.user?.id,newId=next?.user?.id;
+      if(oldId&&oldId!==newId&&Capacitor.getPlatform()==='android')void StepCounter.clearActiveUser({userId:oldId}).catch(()=>{});
       authRef.current=next;
+      diagnostics.setContext(newId||null,{...diagnosticDevice(Capacitor.getPlatform(),navigator.userAgent),version:APP_VERSION});
+      syncManager.setOwner(newId||null);
       setAuthSession(next);
     };
     // Slow or retryable auth is not logout. Local session is only for local UI.
     const timer=setTimeout(()=>{if(active)setBooting(false);},1500);
-    supabase.auth.getSession().then(({data,error})=>{
+    getSharedSession().then(({data,error})=>{
       if(!active)return;
       if(data?.session&&!authEventSeen)setSession(data.session);
       else if(!authEventSeen&&!error&&!readStoredSession(localStorage))setSession(null);
@@ -1021,9 +1010,10 @@ export default function App(){
       timer=setTimeout(async()=>{
         if(cancelled)return;
         try{
-          const {data}=await supabase.auth.getSession();
-          const session=data?.session||authSession;
-          if(session)await syncSteps(false,session,{reason:next.getHours()===23?'final-23:55':'hourly'});
+          if(navigator.onLine===false)return;
+          const {data,error}=await getSharedSession();
+          const session=data?.session;
+          if(!error&&session?.user?.id===authRef.current?.user?.id)await syncSteps(false,session,{reason:next.getHours()===23?'final-23:55':'hourly'});
         }catch(err){
           console.warn('Forma hourly steps refresh failed',err);
         }finally{
@@ -1049,17 +1039,19 @@ export default function App(){
   },[authSession?.user?.id,passwordRecovery]);
 
   useEffect(()=>{
-    if(passwordRecovery)return;
+    if(passwordRecovery){diagnostics.setContext(null);return;}
     const id=authSession?.user?.id;
+    diagnostics.setContext(id||null,{...diagnosticDevice(Capacitor.getPlatform(),navigator.userAgent),version:APP_VERSION});
     if(!id){
       setReadyUser(null);setLoading(false);setProfile(null);setMembers([]);setPreviousTop5([]);
       setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);setExpeditionDays([]);
       setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);setPendingCount(0);
       setStepsStatus('loading');setStepsDiagnostics(null);setLoadError('');return;
     }
+    syncManager.setOwner(id);sessionRevisionRef.current=null;
     const cached=readSnapshot(localStorage,id),items=queueItems(localStorage,id);
     setProfile(cached?.profile||{id,name:authSession.user.user_metadata?.name||'Пользователь'});
-    setMembers([]);setPreviousTop5([]);setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
+    setMembers(cached?.members||[]);setPreviousTop5(cached?.previousTop5||[]);setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
     setSessions(overlaySessions(cached?.sessions||[],items,mapSession));
     setSchedule(overlaySchedule(cached?.schedule||{},items));
     setGymTemplates(overlayTemplates(cached?.templates||{},items));
@@ -1067,43 +1059,65 @@ export default function App(){
     setPendingCount(items.length);setSyncProblem('');setLoadError('');setLoading(false);
     setNetworkStatus(navigator.onLine===false?'offline':'checking');
     setStepsStatus(Capacitor.isNativePlatform()?'stale':'web');setReadyUser(id);setBooting(false);
-    let active=true,running=false,lastCoach=0,lastLoaded=0;
-    async function refresh(full=false){
-      if(!active||running||authRef.current?.user?.id!==id)return;
-      if(navigator.onLine===false){setNetworkStatus('offline');return;}
-      running=true;
-      try{
-        const session=authRef.current;
-        if(full||Date.now()-lastCoach>=60000){
+    let active=true,running=null,lastCoach=0,lastNative=0,wasOffline=navigator.onLine===false,rerun=false,queuedRefresh=null;
+    function refresh({reconnect=false,launch=false}={}){
+      if(!active||authRef.current?.user?.id!==id)return Promise.resolve(false);
+      if(navigator.onLine===false){wasOffline=true;setNetworkStatus('offline');return Promise.resolve(false);}
+      if(running){if(reconnect&&wasOffline)rerun=true;return running;}
+      const restored=wasOffline;wasOffline=false;
+      const session=authRef.current;
+      running=(async()=>{
+        // Upload acknowledged workouts before reading fresh server data. Each
+        // operation has its own existing lock; the core load is independently deduplicated.
+        await syncGymOutbox(session,{force:restored});
+        if(!active)return false;
+        const loaded=await loadData(true,session,{reason:restored?'reconnect':'background'});
+        if(!active)return false;
+        if(loaded && (!cached?.templates||!Object.keys(cached.templates).length))void loadAuxData('templates',session);
+        if(Date.now()-lastCoach>=120000){
           lastCoach=Date.now();void fetchCoachBundle(id).catch(()=>{});
         }
-        await syncGymOutbox(session);
-        if(!active)return;
-        if(full||Date.now()-lastLoaded>=120000){
-          if(await loadData(true,session))lastLoaded=Date.now();
-        }
-        if(!active)return;
-        if(full&&Capacitor.isNativePlatform()){
+        if(Capacitor.isNativePlatform()&&(launch||restored||Date.now()-lastNative>=30*60*1000)){
+          lastNative=Date.now();
           void (async()=>{
             if(!active)return;
-            await syncSteps(false,session,{fullHistory:true,reason:'launch-backfill'});
+            // Backfill once per account/version after a confirmed full authoritative
+            // read. Later lifecycle refreshes read the recent window; manual sync may
+            // request full history whenever the user wants it.
+            const marker='forma:steps-backfill:v2:'+id;
+            let fullHistory=true;try{fullHistory=localStorage.getItem(marker)!=='complete';}catch{}
+            const completed=await syncSteps(false,session,{fullHistory,reason:fullHistory?'launch-backfill':launch?'launch':'resume'});
+            if(completed===true&&fullHistory&&active&&authRef.current?.user?.id===id)try{localStorage.setItem(marker,'complete');}catch{}
             if(!active)return;
             await syncPendingFlaneuring(session);
             if(active)await syncPendingGpsSessions(session);
           })().catch(()=>{});
         }
-      }finally{running=false;}
+        return loaded;
+      })().catch(()=>false).finally(()=>{running=null;if(rerun&&active){rerun=false;void refresh({reconnect:true});}});
+      return running;
     }
-    const reconnect=()=>{void refresh(true);};
-    const offline=()=>{if(active)setNetworkStatus('offline');};
+    function reconnect(){
+      if(queuedRefresh)clearTimeout(queuedRefresh);
+      queuedRefresh=setTimeout(()=>{queuedRefresh=null;void refresh({reconnect:true});},250);
+    }
+    const offline=()=>{if(active){wasOffline=true;syncManager.abortReads();setNetworkStatus('offline');}};
     const visible=()=>{if(document.visibilityState==='visible')reconnect();};
-    void refresh(true);
-    const timer=setInterval(()=>{void refresh(false);},20000);
+    if(Capacitor.getPlatform()==='android'&&navigator.onLine===false)void syncSteps(false,authRef.current,{reason:'offline-launch'});
+    void refresh({launch:true});
+    const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void refresh();},30000);
     window.addEventListener('online',reconnect);window.addEventListener('offline',offline);
     window.addEventListener('focus',reconnect);window.addEventListener('forma-resume',reconnect);
     document.addEventListener('visibilitychange',visible);
-    return ()=>{active=false;clearInterval(timer);window.removeEventListener('online',reconnect);window.removeEventListener('offline',offline);window.removeEventListener('focus',reconnect);window.removeEventListener('forma-resume',reconnect);document.removeEventListener('visibilitychange',visible);};
+    return ()=>{active=false;syncManager.setOwner(null);clearTimeout(queuedRefresh);clearInterval(timer);window.removeEventListener('online',reconnect);window.removeEventListener('offline',offline);window.removeEventListener('focus',reconnect);window.removeEventListener('forma-resume',reconnect);document.removeEventListener('visibilitychange',visible);};
   },[authSession?.user?.id,passwordRecovery]);
+
+  useEffect(()=>{
+    const id=authSession?.user?.id;
+    if(!id||readyUser!==id||passwordRecovery)return;
+    if(screen==='members')void loadAuxData('archive',authRef.current);
+    if(screen==='gym'||screen==='gym-history')void loadAuxData('templates',authRef.current);
+  },[screen,readyUser,authSession?.user?.id,passwordRecovery]);
 
   useEffect(()=>{
     if(booting||loading||(authSession?.user&&(readyUser!==authSession.user.id||networkStatus!=='online')))return;
@@ -1134,11 +1148,11 @@ export default function App(){
   useEffect(()=>{
     if(!isBoss||!authSession?.user)return;
     const userId=authSession.user.id,key='forma:admin-notified:v1:'+userId;
-    let active=true,busy=false,initialized=false,seen=new Set();
+    let active=true,busy=false,initialized=false,seen=new Set(),lastRefresh=0;
     try{const saved=localStorage.getItem(key);if(saved!==null){seen=new Set(JSON.parse(saved));initialized=true;}}catch{}
-    const refresh=async()=>{
-      if(!active||busy)return;
-      busy=true;
+    const refresh=async(force=false)=>{
+      if(!active||busy||navigator.onLine===false||(!force&&Date.now()-lastRefresh<30000))return;
+      busy=true;lastRefresh=Date.now();
       try{
         const [result,unread]=await Promise.all([
           supabase.from('admin_notifications').select('id,type,title,member_name,member_email,created_at,read_at').eq('recipient_user_id',userId).order('created_at',{ascending:false}).limit(200),
@@ -1162,162 +1176,108 @@ export default function App(){
     };
     refresh();
     const channel=supabase.channel('forma-admin-notifications-'+userId)
-      .on('postgres_changes',{event:'*',schema:'public',table:'admin_notifications',filter:'recipient_user_id=eq.'+userId},refresh).subscribe();
-    const timer=setInterval(refresh,30000);
-    window.addEventListener('focus',refresh);
-    return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',refresh);supabase.removeChannel(channel);};
+      .on('postgres_changes',{event:'*',schema:'public',table:'admin_notifications',filter:'recipient_user_id=eq.'+userId},()=>void refresh(true)).subscribe();
+    const onFocus=()=>void refresh();const onOnline=()=>void refresh(true);
+    const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void refresh();},30000);
+    window.addEventListener('focus',onFocus);window.addEventListener('online',onOnline);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',onFocus);window.removeEventListener('online',onOnline);supabase.removeChannel(channel);};
   },[isBoss,authSession?.user?.id]);
 
 
   async function syncSteps(requestPermission=false,sessionOverride=authSession,{fullHistory=false,reason='auto'}={}){
-    if(!sessionOverride?.user||stepsSyncLock.current)return;
-    stepsSyncLock.current=true;
-    setStepsSyncing(true);
-
-    async function loadStoredSteps(){
-      const start=addYears(new Date(),-1);
-      start.setHours(0,0,0,0);
-      const {data,error}=await supabase
-        .from('daily_steps')
-        .select('date,steps,source')
-        .eq('user_id',sessionOverride.user.id)
-        .gte('date',localDateKey(start))
-        .order('date',{ascending:true});
-      if(error)throw error;
-      const rows=(data||[]).map(x=>({date:x.date,steps:Number(x.steps)||0,source:x.source||''}));
-      setDailySteps(rows);
-      return rows;
-    }
-
+    const id=sessionOverride?.user?.id;
+    const current=()=>authRef.current?.user?.id===id;
+    if(!id||!current()||stepsSyncLock.current)return false;
+    if(!Capacitor.isNativePlatform()){setStepsStatus('web');return false;}
+    stepsSyncLock.current=true;setStepsSyncing(true);
     try{
-      const end=new Date();
-      const todayKey=localDateKey(end);
-      const storedBefore=await loadStoredSteps();
-      const hasHealthToday=storedBefore.some(row=>row.date===todayKey&&row.source==='health_connect');
-      let nativeRows=[];
-      let nativeSnapshot=null;
-
-      if(Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='android'){
+      const end=new Date(),todayKey=localDateKey(end);
+      let nativeSnapshot=null,nativeRows=[],dailyTotals=[],hourlyTotals=[],authorization=null,dayQueryOk=false;
+      if(Capacitor.getPlatform()==='android'){
         try{
           let granted=true;
-          if(requestPermission||reason==='launch-backfill'||reason==='launch'){
-            const permission=await StepCounter.requestPermission();
-            granted=permission?.granted!==false;
+          if(requestPermission){
+            const permission=await StepCounter.requestPermission();granted=permission?.granted!==false;
           }
           if(granted){
-            nativeSnapshot=await StepCounter.readTodaySteps({seedSteps:0});
-            const value=Number(nativeSnapshot?.todaySteps);
-            if(!hasHealthToday&&nativeSnapshot?.date===todayKey&&Number.isFinite(value)&&value>=0){
-              nativeRows=[{date:nativeSnapshot.date,steps:Math.round(value),source:'android_step_counter'}];
-            }
+            nativeSnapshot=await StepCounter.readTodaySteps({userId:id});
+            nativeRows=nativeStepRows(nativeSnapshot,end);
           }
-        }catch(err){
-          if(err?.code!=='permission_required')console.warn('Forma native step counter read failed',err);
-        }
+        }catch(err){if(err?.code!=='permission_required')console.warn('Forma native step counter read failed',err);}
       }
-
       const availability=await Health.isAvailable().catch(()=>({available:false}));
-      if(!availability?.available){
-        if(nativeRows.length){
-          const {error}=await supabase.from('daily_steps').upsert(
-            nativeRows.map(row=>({...row,user_id:sessionOverride.user.id,updated_at:end.toISOString()})),
-            {onConflict:'user_id,date'}
-          );
-          if(error)throw error;
+      if(availability?.available){
+        const authOptions={read:['steps'],write:[],requestHistoryAccess:true};
+        authorization=await Health.checkAuthorization(authOptions).catch(()=>null);
+        const historyCanPrompt=authorization?.historyAccessAvailable===true&&authorization?.historyAccessAuthorized!==true;
+        if(requestPermission&&(!authorization?.readAuthorized?.includes('steps')||historyCanPrompt)){
+          authorization=await Health.requestAuthorization(authOptions).catch(()=>authorization);
         }
-        const stored=await loadStoredSteps();
-        setStepsStatus(nativeRows.length?'ready':(Capacitor.isNativePlatform()?'unavailable':'web'));
-        setStepsDiagnostics({
-          native:Capacitor.isNativePlatform(),
-          checkedAt:new Date().toISOString(),
-          latest:stepsFreshness(stored).latest,
-          directSensor:nativeRows.length>0,
-          directToday:nativeRows[0]?.steps??null,
-          reason
-        });
-        await loadData(true,sessionOverride);
-        return;
-      }
-
-      const authOptions={read:['steps'],write:[],requestHistoryAccess:true};
-      let authorization=await Health.checkAuthorization(authOptions);
-      const stepsAllowed=authorization?.readAuthorized?.includes('steps');
-      const historyCanPrompt=authorization?.historyAccessAvailable===true&&authorization?.historyAccessAuthorized!==true;
-
-      if(!stepsAllowed||(requestPermission&&historyCanPrompt)){
-        if(!requestPermission&&!stepsAllowed&&!nativeRows.length){
-          setStepsStatus('permission');
-          return;
-        }
-        if(requestPermission||!stepsAllowed){
-          authorization=await Health.requestAuthorization(authOptions);
+        if(authorization?.readAuthorized?.includes('steps')){
+          let start=stepsReadStart(end,authorization);
+          if(!fullHistory){const recent=new Date(end);recent.setDate(recent.getDate()-29);recent.setHours(0,0,0,0);if(recent>start)start=recent;}
+          const recentHourlyStart=new Date(end);recentHourlyStart.setDate(recentHourlyStart.getDate()-8);recentHourlyStart.setHours(0,0,0,0);
+          if(recentHourlyStart<start)recentHourlyStart.setTime(start.getTime());
+          const [day,hour]=await Promise.allSettled([
+            Health.queryAggregated({dataType:'steps',startDate:start.toISOString(),endDate:end.toISOString(),bucket:'day',aggregation:'sum'}),
+            Health.queryAggregated({dataType:'steps',startDate:recentHourlyStart.toISOString(),endDate:end.toISOString(),bucket:'hour',aggregation:'sum'})
+          ]);
+          dayQueryOk=day.status==='fulfilled';
+          if(dayQueryOk)dailyTotals=normalizeStepSamples(day.value?.samples,end);
+          if(hour.status==='fulfilled')hourlyTotals=sumStepSamplesByDate(hour.value?.samples,end);
         }
       }
-
-      let dailyTotals=[],hourlyTotals=[];
-      if(authorization?.readAuthorized?.includes('steps')){
-        let start=stepsReadStart(end,authorization);
-        if(!fullHistory){
-          const recent=new Date(end);
-          recent.setDate(recent.getDate()-29);
-          recent.setHours(0,0,0,0);
-          if(recent>start)start=recent;
-        }
-
-        const recentHourlyStart=new Date(end);
-        recentHourlyStart.setDate(recentHourlyStart.getDate()-8);
-        recentHourlyStart.setHours(0,0,0,0);
-        if(recentHourlyStart<start)recentHourlyStart.setTime(start.getTime());
-
-        const [dailyResult,hourlyResult]=await Promise.all([
-          Health.queryAggregated({
-            dataType:'steps',startDate:start.toISOString(),
-            endDate:end.toISOString(),bucket:'day',aggregation:'sum'
-          }),
-          Health.queryAggregated({
-            dataType:'steps',startDate:recentHourlyStart.toISOString(),
-            endDate:end.toISOString(),bucket:'hour',aggregation:'sum'
-          })
-        ]);
-
-        dailyTotals=normalizeStepSamples(dailyResult?.samples,end);
-        hourlyTotals=sumStepSamplesByDate(hourlyResult?.samples,end);
+      if(!current())return false;
+      const snapshot=readSnapshot(localStorage,id);
+      // The core response contains authoritative source metadata. A legacy cached
+      // value with no source requires one fresh read before comparison.
+      let stored=Array.isArray(snapshot?.dailySteps)?snapshot.dailySteps:[];
+      if(navigator.onLine===false){
+        setStepsStatus('stale');return false;
       }
-
-      const totals=selectStepRows(dailyTotals,hourlyTotals,nativeRows);
-      const freshness=stepsFreshness(totals,end);
-      const checkedAt=new Date().toISOString();
-      const directToday=nativeRows[0]?.steps??null;
-      const mergedForSave=totals.map(row=>({...row,user_id:sessionOverride.user.id,updated_at:checkedAt}));
-
-      setStepsDiagnostics({
-        native:true,checkedAt,
-        latest:freshness.latest,
-        from:totals[0]?.date||null,
-        days:totals.length,
-        history:authorization?.historyAccessAuthorized===true,
-        reason,
-        hourlyDays:hourlyTotals.length,
-        fullHistory,
-        directSensor:nativeRows.length>0,
-        directToday:directToday,
-        rawCounter:nativeSnapshot?.counter??null
-      });
-
-      if(mergedForSave.length){
-        const {error}=await supabase.from('daily_steps').upsert(mergedForSave,{onConflict:'user_id,date'});
+      if(!snapshot||stored.some(row=>!row.source)){
+        const start=addYears(end,-1);
+        const {data,error}=await supabase.from('daily_steps').select('date,steps,source,updated_at')
+          .eq('user_id',id).gte('date',localDateKey(start)).order('date',{ascending:true});
         if(error)throw error;
+        stored=data||[];
+        if(!current())return false;
+        patchSnapshot(localStorage,id,()=>({dailySteps:stored}));setDailySteps(stored);
       }
-
-      await loadStoredSteps();
-      setStepsStatus((freshness.stale&&!nativeRows.length)?'stale':'ready');
-      await loadData(true,sessionOverride);
+      const totals=selectStepRows(dailyTotals,hourlyTotals,nativeRows,stored);
+      const freshness=stepsFreshness(totals,end),checkedAt=new Date().toISOString();
+      const changed=changedStepRows(stored,totals).map(row=>({...row,user_id:id,updated_at:checkedAt}));
+      let resultChanged=0;
+      if(changed.length){
+        // No unverified legacy fallback: the old API rewrites all history and
+        // does not arbitrate a concurrent manual verification or another source.
+        const {data,error}=await supabase.rpc('forma_sync_daily_steps',{p_rows:changed});
+        if(error)throw error;
+        if(!current())return false;
+        if(!Array.isArray(data?.rows))throw Error('Missing authoritative step results');
+        resultChanged=Number(data.changed)||0;
+        syncManager.invalidate('core',{cancel:true});
+        const updates=data.rows;
+        const merge=before=>[...new Map([...before,...updates].map(row=>[row.date,row])).values()].sort((a,b)=>a.date.localeCompare(b.date));
+        patchSnapshot(localStorage,id,before=>({dailySteps:merge(before.dailySteps||stored)}));
+        setDailySteps(prev=>merge(prev));
+        if(resultChanged)await loadData(true,sessionOverride,{scope:'members',reason:'mutation'});
+      }
+      if(!current())return false;
+      setStepsDiagnostics({native:true,checkedAt,latest:freshness.latest,from:totals[0]?.date||null,days:totals.length,
+        history:authorization?.historyAccessAuthorized===true,reason,hourlyDays:hourlyTotals.length,fullHistory,
+        directSensor:nativeRows.length>0,directToday:nativeRows.find(row=>row.date===todayKey)?.steps??null,
+        rawCounter:nativeSnapshot?.counter??null});
+      const latest=stepsFreshness([...stored,...totals],end);
+      setStepsStatus(latest.stale?(availability?.available&&!authorization?.readAuthorized?.includes('steps')?'permission':availability?.available?'stale':nativeRows.length?'stale':'unavailable'):'ready');
+      return dayQueryOk&&authorization?.readAuthorized?.includes('steps')===true;
     }catch(err){
       console.warn('Forma steps sync failed',err);
-      setStepsStatus('error');
+      if(current())setStepsStatus('error');
+      return false;
     }finally{
       stepsSyncLock.current=false;
-      setStepsSyncing(false);
+      if(current())setStepsSyncing(false);
     }
   }
 
@@ -1343,105 +1303,142 @@ export default function App(){
     else setScreen('home');
   }
 
+  async function loadAuxData(kind,session=authRef.current){
+    const id=session?.user?.id;
+    if(!id||authRef.current?.user?.id!==id)return false;
+    const result=await syncManager.run(kind,async({signal,current})=>{
+      const data=await (kind==='archive'?readApi.archive(signal):readApi.templates(id,signal));
+      if(!current()||authRef.current?.user?.id!==id)return;
+      if(kind==='archive'){
+        setPreviousTop5(data||[]);
+        patchSnapshot(localStorage,id,()=>({previousTop5:data||[]}));
+      }else{
+        const templates={};
+        (data||[]).forEach(t=>{templates[t.gym_group]={baseRows:t.base_rows||[],extraRows:t.extra_rows||[],updatedAt:t.updated_at};});
+        setGymTemplates(overlayTemplates(templates,queueItems(localStorage,id)));
+        patchSnapshot(localStorage,id,()=>({templates}));
+      }
+    },{ttlMs:kind==='archive'?30*60*1000:10*60*1000});
+    return result.ok;
+  }
+
   async function loadData(silent=false,sessionOverride=authSession,progress={}){
-    if(!sessionOverride?.user)return;
-    const userId=sessionOverride.user.id;
-    const sequence=++refreshSequence.current;
-    const current=()=>authRef.current?.user?.id===userId&&sequence===refreshSequence.current;
-    if(navigator.onLine===false){if(current())setNetworkStatus('offline');return false;}
-
-    try{
-      progress.onProgress?.(44,'Подключаемся к базе');
-      const queries=Promise.all([
-        supabase.from('profiles').select('*').eq('id',userId).single(),
-        supabase.rpc('current_leaderboard'),
-        supabase.rpc('previous_season_top5'),
-        supabase.from('sessions').select('*').eq('user_id',userId).order('date',{ascending:true}).order('created_at',{ascending:true}),
-        supabase.from('plans').select('*').eq('user_id',userId),
-        supabase.from('gym_templates').select('*').eq('user_id',userId),
-        supabase.from('daily_steps').select('date,steps').eq('user_id',userId).gte('date',localDateKey(addYears(new Date(),-1))).order('date',{ascending:true}),
-        supabase.from('expedition_days').select('event_date,distance,point_count,verified').eq('user_id',userId).gte('event_date',localDateKey(addYears(new Date(),-1))).order('event_date',{ascending:true}),
-        supabase.from('boss_users').select('user_id').eq('user_id',userId).maybeSingle(),
-        supabase.from('admin_notifications').select('id,type,title,member_name,member_email,created_at,read_at').eq('recipient_user_id',userId).order('created_at',{ascending:false}).limit(200),
-        supabase.from('forma_profile_avatars').select('user_id,avatar_path'),
-        supabase.rpc('forma_member_latest_activity'),
-      ]);
-
-      const timeout=new Promise((_,reject)=>setTimeout(()=>reject(new Error('timeout')),9000));
-      const [profileRes,leaderRes,previousRes,sessionsRes,plansRes,templatesRes,stepsRes,expeditionRes,bossRes,notificationsRes,avatarsRes,memberLatestRes]=await Promise.race([queries,timeout]);
-      progress.onProgress?.(68,'Собираем тренировки и статистику');
-
-      if(!current())return false;
-      for(const result of [profileRes,leaderRes,previousRes,sessionsRes,plansRes,templatesRes,stepsRes,expeditionRes,bossRes])if(result.error)throw result.error;
-
-      const avatarPaths=new Map((avatarsRes?.data||[]).map(a=>[a.user_id,a.avatar_path]));
-      const recentActivities=new Map((memberLatestRes?.data||[]).map(a=>[a.user_id,a]));
+    if(!sessionOverride?.user)return false;
+    const id=sessionOverride.user.id;
+    const current=()=>authRef.current?.user?.id===id;
+    if(!current())return false;
+    if(navigator.onLine===false){setNetworkStatus('offline');return false;}
+    const scope=progress.scope||'all';
+    const sequence=scope==='all'?++refreshStatusSequence.current:refreshStatusSequence.current;
+    const reason=progress.reason||'mutation';
+    const force=reason==='mutation'||reason==='reconnect'||reason==='manual';
+    const afterCurrent=reason==='mutation'||reason==='manual';
+    const options={force,afterCurrent};
+    progress.onProgress?.(44,'Подключаемся к базе');
+    const core=scope==='members'?Promise.resolve({ok:true,skipped:true}):syncManager.run('core',async({signal,current:valid})=>{
+      const revision=sessionRevisionRef.current?.owner===id?sessionRevisionRef.current.value:null;
+      const result=await readApi.core(id,localDateKey(addYears(new Date(),-1)),signal,revision);
+      if(!valid()||!current())return;
+      const before=readSnapshot(localStorage,id)||{},items=queueItems(localStorage,id),patch={};
+      if(result.profile){
+        const p=before.profile||{};
+        patch.profile={...p,...result.profile,points:p.points??result.profile.points??0,rank:p.rank??null,seriesCount:Number(p.seriesCount)||0};
+        setProfile(patch.profile);
+      }
+      if(Array.isArray(result.sessions)){
+        patch.sessions=result.sessions.map(mapSession);
+        sessionRevisionRef.current=typeof result.sessions_revision==='string'?{owner:id,value:result.sessions_revision}:null;
+        setSessions(overlaySessions(patch.sessions,items,mapSession));
+      }
+      if(Array.isArray(result.plans)){
+        const loadedSessions=patch.sessions||before.sessions||[],plans={};
+        result.plans.forEach(p=>{
+          const completedOnDate=loadedSessions.some(s=>s.date===p.date&&isQualifyingSession(s));
+          plans[p.date]={type:p.type,status:completedOnDate?'completed':'planned',customTitle:p.custom_title||'',updatedAt:p.updated_at};
+        });
+        patch.schedule=plans;setSchedule(overlaySchedule(plans,items));
+      }
+      if(Array.isArray(result.daily_steps)){
+        patch.dailySteps=result.daily_steps.filter(x=>x.steps!=null&&Number.isFinite(Number(x.steps))).map(x=>({date:x.date,steps:Number(x.steps),source:x.source||'',updated_at:x.updated_at||null}));
+        setDailySteps(patch.dailySteps);
+      }
+      if(Array.isArray(result.expedition_days)){
+        patch.expeditionDays=result.expedition_days.map(x=>({...x,distance:Number(x.distance)||0,pointCount:Number(x.point_count)||0}));
+        setExpeditionDays(patch.expeditionDays);
+      }
+      if(Object.prototype.hasOwnProperty.call(result,'boss'))setIsBoss(!!result.boss);
+      const saved=patchSnapshot(localStorage,id,()=>patch);
+      setPendingCount(items.length);
+      if(!saved)setSyncProblem('Не удалось обновить локальную копию истории. Проверь свободное место на устройстве.');
+      const errors=Object.values(result.errors||{});
+      if(errors.length){
+        if(Object.keys(patch).length)throw Object.assign(new Error('Часть данных не обновилась'),{code:'SYNC_PARTIAL'});
+        throw errors[0];
+      }
+      diagnostics.markSync(id,{queueCount:items.length,confirmed:true});
+      void diagnostics.flush(id,sendDiagnosticReport);
+    },{...options,ttlMs:120000});
+    const members=scope==='core'?Promise.resolve({ok:true,skipped:true}):syncManager.run('members',async({signal,current:valid})=>{
+      const result=await readApi.members(signal);
+      if(!valid()||!current())return;
+      const before=readSnapshot(localStorage,id)||{},oldMembers=before.members||[];
+      const avatarPaths=new Map((result.avatars||[]).map(a=>[a.user_id,a.avatar_path]));
+      const recentActivities=new Map((result.member_latest||[]).map(a=>[a.user_id,a]));
+      const previous=new Map(oldMembers.map(m=>[m.id,m]));
       const publicAvatar=path=>path?supabase.storage.from('forma-avatars').getPublicUrl(path).data?.publicUrl:null;
-      const leaderboard=(leaderRes.data||[]).map(member=>{
-        const a=recentActivities.get(member.id);
+      const leaderboard=(result.leaderboard||oldMembers).map(member=>{
+        const prior=previous.get(member.id)||{},a=recentActivities.get(member.id);
         const gap=a?.activity_date==null?null:daysBetween(a.activity_date,localDateKey());
         const when=gap==null?'':gap===0?'сегодня':gap===1?'вчера':gap>=0?gap+' дн. назад':formatDate(a.activity_date);
-        return {...member,avatar_path:avatarPaths.get(member.id)||null,
-          avatar_url:publicAvatar(avatarPaths.get(member.id)),
-          last_activity_label:a?(activityMeta(a.activity_type)?.label||a.activity_type)+' · '+when:null};
+        const avatarPath=Array.isArray(result.avatars)?(avatarPaths.get(member.id)||null):(prior.avatar_path||member.avatar_path||null);
+        return {...member,avatar_path:avatarPath,avatar_url:publicAvatar(avatarPath),last_activity_label:Array.isArray(result.member_latest)?(a?(activityMeta(a.activity_type)?.label||a.activity_type)+' · '+when:null):(prior.last_activity_label||null)};
       });
-      const me=leaderboard.find(x=>x.id===userId);
-      const loadedProfile={...profileRes.data,avatar_path:avatarPaths.get(userId)||null,
-        avatar_url:publicAvatar(avatarPaths.get(userId)),points:me?.points||0,rank:me?.rank||null,seriesCount:Number(me?.series_count)||0};
-      setProfile(loadedProfile);
-      setMembers(leaderboard);
-      setPreviousTop5(previousRes.data||[]);
-      const loadedSessions=(sessionsRes.data||[]).map(mapSession);
-      const items=queueItems(localStorage,userId);
-      setSessions(overlaySessions(loadedSessions,items,mapSession));
-
-      const plans={};
-      (plansRes.data||[]).forEach(p=>{
-        const completedOnDate=loadedSessions.some(s=>s.date===p.date&&isQualifyingSession(s));
-        const forcedStatus=completedOnDate?'completed':'planned';
-        plans[p.date]={type:p.type,status:forcedStatus,customTitle:p.custom_title||'',updatedAt:p.updated_at};
-      });
-      setSchedule(overlaySchedule(plans,items));
-
-      const templates={};
-      (templatesRes.data||[]).forEach(t=>{templates[t.gym_group]={baseRows:t.base_rows||[],extraRows:t.extra_rows||[],updatedAt:t.updated_at};});
-      setGymTemplates(overlayTemplates(templates,items));
-      const loadedSteps=(stepsRes.data||[]).map(x=>({date:x.date,steps:Number(x.steps)||0}));
-      const loadedExpeditions=(expeditionRes.data||[]).map(x=>({...x,distance:Number(x.distance)||0,pointCount:Number(x.point_count)||0}));
-      setDailySteps(loadedSteps);setExpeditionDays(loadedExpeditions);
-      const cached=writeSnapshot(localStorage,userId,{profile:loadedProfile,sessions:loadedSessions,schedule:plans,templates,dailySteps:loadedSteps,expeditionDays:loadedExpeditions});
-      setPendingCount(items.length);setNetworkStatus('online');setLoadError('');
-      if(!cached)setSyncProblem('Не удалось обновить локальную копию истории. Проверь свободное место на устройстве.');
-      const boss=!!bossRes.data;
-      setIsBoss(boss);
-      setAdminNotifications(boss?(notificationsRes.data||[]):[]);
-      if(boss){
-        setAdminUnreadCount(countUnread(notificationsRes.data||[]));
-        void (async()=>{const {count,error}=await supabase.from('admin_notifications').select('id',{count:'exact',head:true}).eq('recipient_user_id',userId).is('read_at',null);if(current()&&!error)setAdminUnreadCount(Number(count)||0);})().catch(()=>{});
-      }else setAdminUnreadCount(0);
-      progress.onProgress?.(78,'Подготавливаем главный экран');
-      return true;
-    }catch(err){
-      console.error('Forma load error',err);
-      if(current()){setNetworkStatus('offline');setLoadError('');}
-      return false;
-    }
+      const me=leaderboard.find(x=>x.id===id);
+      const scorePatch={};
+      if(Array.isArray(result.leaderboard))Object.assign(scorePatch,{points:me?.points||0,rank:me?.rank||null,seriesCount:Number(me?.series_count)||0});
+      if(Array.isArray(result.avatars))Object.assign(scorePatch,{avatar_path:avatarPaths.get(id)||null,avatar_url:publicAvatar(avatarPaths.get(id))});
+      if(Array.isArray(result.leaderboard)||oldMembers.length)setMembers(leaderboard);
+      if(Object.keys(scorePatch).length)setProfile(p=>p?{...p,...scorePatch}:p);
+      patchSnapshot(localStorage,id,latest=>({members:leaderboard,profile:{...(latest.profile||{id}),...scorePatch}}));
+      const errors=Object.values(result.errors||{});
+      if(errors.length)throw (result.leaderboard||result.avatars||result.member_latest)?Object.assign(new Error('Часть данных участников не обновилась'),{code:'SYNC_PARTIAL'}):errors[0];
+    },{...options,ttlMs:180000});
+    const [mainResult,memberResult]=await Promise.all([core,members]);
+    if(!current()||mainResult.cancelled||memberResult.cancelled)return false;
+    if(sequence!==refreshStatusSequence.current)return scope==='members'?memberResult.ok:mainResult.ok;
+    if(navigator.onLine===false){setNetworkStatus('offline');return false;}
+    const errors=[mainResult,memberResult].filter(r=>!r.ok).map(r=>r.error).filter(Boolean);
+    if(mainResult.ok&&memberResult.ok){if(scope==='all'){setNetworkStatus('online');setLoadError('');}}
+    else if(errors.some(error=>classifySyncError(error,true)==='auth'))setNetworkStatus('auth');
+    else if(mainResult.ok||memberResult.ok)setNetworkStatus('partial');
+    else setNetworkStatus(errors.length?classifySyncError(errors[0],true):'checking');
+    progress.onProgress?.(78,'Подготавливаем главный экран');
+    return scope==='members'?memberResult.ok:mainResult.ok;
   }
 
   async function savePlan(date,type,customTitle='',status='planned'){
     if(!authSession?.user)return;
+    const id=authSession.user.id;
     const finalStatus=isFuture(date)?'planned':status;
     const {error}=await supabase.from('plans').upsert({
       user_id:authSession.user.id,date,type,custom_title:customTitle||null,status:finalStatus,updated_at:new Date().toISOString()
     });
     if(error)throw error;
+    if(authRef.current?.user?.id!==id)return;
     setSchedule(cur=>({...cur,[date]:{type,status:finalStatus,customTitle,updatedAt:Date.now()}}));
+    patchSnapshot(localStorage,id,before=>({schedule:{...before.schedule,[date]:{type,status:finalStatus,customTitle,updatedAt:new Date().toISOString()}}}));
+    syncManager.invalidate('core',{cancel:true});
   }
 
   async function deletePlan(date){
     if(!authSession?.user)return;
-    await supabase.from('plans').delete().eq('user_id',authSession.user.id).eq('date',date);
+    const id=authSession.user.id;
+    const {error}=await supabase.from('plans').delete().eq('user_id',id).eq('date',date);
+    if(error)throw error;
+    if(authRef.current?.user?.id!==id)return;
     setSchedule(cur=>{const next={...cur};delete next[date];return next;});
+    patchSnapshot(localStorage,id,before=>{const next={...before.schedule};delete next[date];return {schedule:next};});
+    syncManager.invalidate('core',{cancel:true});
   }
 
   async function sendProposal(title){
@@ -1473,7 +1470,7 @@ export default function App(){
       for(let i=0;i<20;i++){
         const completed=await Flaneuring.getCompleted();
         if(!completed?.sessionId||!completed?.endedAt)break;
-        const payload=flaneuringPayload(completed);
+        const payload={...flaneuringPayload(completed),emitGpsFinish:true};
         await saveSession(payload);
         await Flaneuring.clearCompleted({sessionId:completed.sessionId});
         synced=true;
@@ -1487,9 +1484,19 @@ export default function App(){
     }
   }
 
+  async function recoverUnassignedGps(){
+    const id=authRef.current?.user?.id;
+    const pending=loadPendingGpsSessions();
+    const unknown=pending.filter(item=>!item.ownerId);
+    if(!id||!unknown.length)return;
+    if(!window.confirm('Найдено '+unknown.length+' сохранённых GPS-записей старой версии без идентификатора аккаунта. Подтверждаешь, что это твои тренировки?'))return;
+    if(authRef.current?.user?.id!==id)return;
+    persistPendingGpsSessions(pending.map(item=>item.ownerId?item:{...item,ownerId:id,emitGpsFinish:false}));
+    await syncPendingGpsSessions(authRef.current);
+  }
   async function syncPendingGpsSessions(sessionOverride=authSession){
     if(!sessionOverride?.user||gpsPendingSyncLock.current)return false;
-    const queue=loadPendingGpsSessions();
+    const queue=loadPendingGpsSessions().filter(item=>item.ownerId===sessionOverride.user.id);
     if(!queue.length)return false;
     gpsPendingSyncLock.current=true;
     let synced=false;
@@ -1510,15 +1517,19 @@ export default function App(){
     }
   }
 
-  async function syncGymOutbox(sessionOverride=authRef.current){
+  async function syncGymOutbox(sessionOverride=authRef.current,{force=false}={}){
     const id=sessionOverride?.user?.id;
     if(!id||queueBusy.current||navigator.onLine===false||authRef.current?.user?.id!==id)return false;
-    if(!queueItems(localStorage,id).length)return true;
+    if(!queueItems(localStorage,id).length){workoutRetry.success(id);return true;}
+    if(!workoutRetry.ready(id,force))return false;
     queueBusy.current=true;
     const current=()=>authRef.current?.user?.id===id;
     try{
-      const {data,error}=await supabase.auth.getSession();
-      if(error||data?.session?.user?.id!==id||!current())return false;
+      const {data,error}=await getSharedSession();
+      if(!current())return false;
+      if(error||data?.session?.user?.id!==id)throw error||Error('session unavailable');
+      if(failedOutboxOwner.current===id)diagnostics.markRetry(id);
+      const hadExpedition=queueItems(localStorage,id).some(item=>item.expeditionDays?.length);
       const result=await drainOutbox(localStorage,id,{
         canContinue:current,
         upload:async item=>{
@@ -1532,28 +1543,23 @@ export default function App(){
             if(saveError)throw saveError;
             return {rows:item.rows};
           }
-          const row=item.row;
-          if(row.user_id!==id)throw Error('account_changed');
-          const {error:insertError}=await supabase.from('sessions').insert(row);
-          if(insertError&&insertError.code!=='23505')throw insertError;
-          const {data:stored,error:lookupError}=await supabase.from('sessions').select('*').eq('id',row.id).eq('user_id',id).eq('date',row.date).maybeSingle();
-          if(lookupError||!stored)throw insertError||lookupError||Error('Не удалось подтвердить сохранение тренировки');
           if(!current())throw Error('account_changed');
-          const {data:existingPlan,error:planError}=await supabase.from('plans').select('updated_at').eq('user_id',id).eq('date',row.date).maybeSingle();
-          if(planError)throw planError;
-          if(!existingPlan?.updated_at||Date.parse(existingPlan.updated_at)<=Date.parse(item.queuedAt)){
-            const {error:saveError}=await supabase.from('plans').upsert({user_id:id,date:row.date,type:row.type,custom_title:row.title,status:'completed',updated_at:item.queuedAt});
-            if(saveError)throw saveError;
-          }
-          return {row:stored};
+          return uploadWorkout(supabase,item,id);
         },
         ack:async(item,response)=>{
           if(item.kind==='session'){
+            syncManager.invalidate('core',{cancel:true});
             const saved=mapSession(response.row);
-            const cached=patchSnapshot(localStorage,id,before=>({sessions:[...(before.sessions||[]).filter(s=>s.id!==saved.id),saved],schedule:overlaySchedule(before.schedule||{},[item])}));
+            const plan=mapSavedPlan(response.plan);
+            const cached=patchSnapshot(localStorage,id,before=>({sessions:[...(before.sessions||[]).filter(s=>s.id!==saved.id),saved],schedule:{...before.schedule,[saved.date]:plan}}));
             if(!cached)throw Error('Не удалось сохранить подтверждение синхронизации на устройстве');
-            if(current())setSessions(prev=>overlaySessions(prev.filter(s=>s.id!==saved.id).concat(saved),queueItems(localStorage,id).filter(x=>x.id!==item.id),mapSession));
+            if(current()){
+              const remaining=queueItems(localStorage,id).filter(x=>x.id!==item.id);
+              setSessions(prev=>overlaySessions(prev.filter(s=>s.id!==saved.id).concat(saved),remaining,mapSession));
+              setSchedule(prev=>overlaySchedule({...prev,[saved.date]:plan},remaining));
+            }
           }else{
+            syncManager.invalidate('templates',{cancel:true});
             const rows=response.conflict?(response.remote||[]):response.rows;
             const update=Object.fromEntries(rows.map(r=>[r.gym_group,{baseRows:r.base_rows,extraRows:r.extra_rows,updatedAt:r.updated_at}]));
             patchSnapshot(localStorage,id,before=>({templates:{...before.templates,...update}}));
@@ -1563,17 +1569,25 @@ export default function App(){
         }
       });
       if(current()){
-        setPendingCount(queueItems(localStorage,id).length);
+        failedOutboxOwner.current=null;workoutRetry.success(id);
+        const pending=queueItems(localStorage,id).length;
+        setPendingCount(pending);
+        diagnostics.markSync(id,{queueCount:pending,confirmed:result>0});
         if(result){
           window.dispatchEvent(new Event('forma:gym-synced'));
-          await loadData(true,authRef.current);
+          // Expedition days belong to core as well, so refresh core if at least
+          // one expedition was in this drained batch; ordinary saves need rank only.
+          await loadData(true,authRef.current,{scope:hadExpedition?'all':'members',reason:'mutation'});
+          void diagnostics.flush(id,sendDiagnosticReport);
         }
       }
       return true;
     }catch(error){
       if(current()){
-        setPendingCount(queueItems(localStorage,id).length);
-        setSyncProblem('Синхронизация ожидается. Тренировки сохранены на устройстве.');
+        failedOutboxOwner.current=id;workoutRetry.fail(id);
+        const pending=queueItems(localStorage,id).length;setPendingCount(pending);
+        diagnostics.markSync(id,{queueCount:pending});
+        setSyncProblem(error?.code==='23505'?'Конфликт сохранения. Тренировка остаётся на устройстве; дубликат не отправлен.':'Синхронизация ожидается. Тренировки сохранены на устройстве.');
       }
       return false;
     }finally{queueBusy.current=false;}
@@ -1587,7 +1601,6 @@ export default function App(){
       return;
     }
 
-    const lowWalk=payload.type==='walk'&&Number(payload.steps||0)<10000;
     const row={
       ...(payload.draftId?{id:payload.draftId}:{}),
       ...(payload.trainerPlanId?{coach_plan_id:payload.trainerPlanId}:{}),
@@ -1629,65 +1642,47 @@ export default function App(){
       confirmed:true,
     };
 
-    if(payload.type==='gym'){
-      const id=authRef.current?.user?.id;
-      if(!id||row.user_id!==id)throw Error('Нужно войти в FORMA.');
-      row.id=payload.draftId||crypto.randomUUID();
-      enqueue(localStorage,id,{id:row.id,kind:'session',row});
-      const items=queueItems(localStorage,id);
-      setSessions(prev=>overlaySessions(prev,items,mapSession));
-      setSchedule(prev=>overlaySchedule(prev,items));
-      setPendingCount(items.length);setSyncProblem('');
-      setSaveNotice('Тренировка сохранена на устройстве · ожидает синхронизации');
-      setTimeout(()=>setSaveNotice(''),3500);
-      setSelectedDateKey(payload.date);
-      if(!payload.trainerPlanId)resetHome();
-      void syncGymOutbox(authRef.current);
-      return;
-    }
-    const {error}=await supabase.from('sessions').insert(row);
-    if(error){
-      if(error.code==='23505'&&payload.draftId){
-        const {data:existing,error:lookupError}=await supabase.from('sessions').select('id').eq('id',payload.draftId).eq('user_id',authSession.user.id).eq('date',payload.date).maybeSingle();
-        if(lookupError||!existing)throw error;
-      }else throw error;
-    }
-
-    await savePlan(payload.date,payload.type,payload.title||'',lowWalk?'planned':'completed');
-    if(payload.type==='gym'){
-      const tonnage=workoutTonnage(payload.baseRows||[],payload.extraRows||[]);
-      setSaveNotice(`Тренировка сохранена · тоннаж ${formatKg(tonnage)} кг`);
-      setTimeout(()=>setSaveNotice(''),3500);
-    }
+    const id=authRef.current?.user?.id;
+    if(!id||row.user_id!==id)throw Error('Нужно войти в FORMA.');
+    // Every confirmed activity gets a stable id and a durable account-scoped outbox item.
+    // A native GPS draft has its own persistent identifier; it may be retried safely.
+    row.id=payload.draftId||crypto.randomUUID();
+    enqueue(localStorage,id,{id:row.id,kind:'session',row,emitGpsFinish:payload.emitGpsFinish===true});
+    const items=queueItems(localStorage,id);
+    setSessions(prev=>overlaySessions(prev,items,mapSession));
+    setSchedule(prev=>overlaySchedule(prev,items));
+    setPendingCount(items.length);diagnostics.markSync(id,{queueCount:items.length});setSyncProblem('');
+    setSaveNotice('Тренировка сохранена на устройстве · ожидает синхронизации');
+    setTimeout(()=>setSaveNotice(''),3500);
     setSelectedDateKey(payload.date);
-    await loadData();
-    resetHome();
+    if(!payload.trainerPlanId)resetHome();
+    void syncGymOutbox(authRef.current);
   }
 
   async function saveExpedition(payload){
-    if(!authSession?.user)throw new Error('Нужно войти в Forma.');
+    const id=authRef.current?.user?.id;
+    if(!id)throw new Error('Нужно войти в Forma.');
     const days=(payload.days||[]).filter(d=>d.date&&Number(d.pointCount||0)>=2);
     if(!days.length)throw new Error('Недостаточно контрольных GPS-точек для подтверждения дней похода.');
     const row={
-      user_id:authSession.user.id,number:null,type:'hike',date:payload.startDate,
+      id:payload.draftId||crypto.randomUUID(),user_id:id,number:null,type:'hike',date:payload.startDate,
       title:payload.title||'Многодневный поход',distance:payload.distance??0,duration:payload.duration??null,
       hike_days:days.length,hike_distance:payload.distance??0,rating_eligible:false,
       tracking_mode:'expedition',gps_verified:true,moving_duration:payload.movingDuration??null,
       transport_distance:payload.transportDistance??null,route_points:payload.routePoints||null,
       started_at:payload.startedAt||null,ended_at:payload.endedAt||null,confirmed:true,
     };
-    const {data:sessionRow,error}=await supabase.from('sessions').insert(row).select('id').single();
-    if(error)throw error;
-    const dayRows=days.map(d=>({
-      session_id:sessionRow.id,user_id:authSession.user.id,event_date:d.date,
-      distance:Math.max(0,Number(d.distance)||0),point_count:Math.max(0,Number(d.pointCount)||0),verified:true,
-    }));
-    const {error:dayError}=await supabase.from('expedition_days').insert(dayRows);
-    if(dayError){await supabase.from('sessions').delete().eq('id',sessionRow.id);throw dayError;}
-    await savePlan(payload.startDate,'hike',row.title,'completed');
-    setSelectedDateKey(payload.startDate);
-    await loadData();
-    resetHome();
+    const expeditionDays=days.map(d=>({event_date:d.date,distance:Math.max(0,Number(d.distance)||0),
+      point_count:Math.max(0,Number(d.pointCount)||0),verified:true}));
+    enqueue(localStorage,id,{id:row.id,kind:'session',row,expeditionDays,emitGpsFinish:true});
+    const items=queueItems(localStorage,id);
+    setSessions(prev=>overlaySessions(prev,items,mapSession));
+    setSchedule(prev=>overlaySchedule(prev,items));
+    setPendingCount(items.length);diagnostics.markSync(id,{queueCount:items.length});setSyncProblem('');
+    setSaveNotice('Поход сохранён на устройстве · ожидает синхронизации');
+    setTimeout(()=>setSaveNotice(''),3500);
+    setSelectedDateKey(payload.startDate);resetHome();
+    void syncGymOutbox(authRef.current);
   }
 
   async function updateSession(id,patch={}){
@@ -1814,7 +1809,7 @@ export default function App(){
   return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}${desktop?' forma-desktop':''}`}>
     {desktop&&<DesktopNav screen={screen} profile={profile} onNavigate={navigate}/>}
     {screen==='planner'&&<Suspense fallback={<main className="sub-screen fd-screen">Загружаем календарь…</main>}><DesktopPlanner key={userId} userId={userId} profile={profile} members={members} schedule={schedule} initialDate={selectedDateKey} onLegacySave={savePlan} onLegacyDelete={deletePlan} onOpenGym={()=>navigate('coach-workout')} onBack={()=>goBack('home')}/></Suspense>}
-    {screen==='home'&&<Home desktop={desktop} userId={userId} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkStatus==='offline'?'Без связи · локальные данные':syncProblem} onSyncOffline={()=>{void syncGymOutbox(authRef.current).then(()=>loadData(true,authRef.current));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+    {screen==='home'&&<Home desktop={desktop} userId={userId} updateUnread={appUpdate.notice?.status==='available'&&appUpdate.notice.unread} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={loadPendingGpsSessions().some(item=>!item.ownerId)?'Есть сохранённые GPS-записи старой версии. Подтверди аккаунт для синхронизации.':pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkNotice(networkStatus)||syncProblem} onSyncOffline={()=>{void recoverUnassignedGps().then(()=>syncGymOutbox(authRef.current,{force:true})).then(()=>loadData(true,authRef.current,{reason:'manual'})).catch(()=>setSyncProblem('Не удалось сохранить данные на устройстве.'));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges desktop={desktop} members={members} key={userId} userId={userId} today={programToday}
@@ -1830,7 +1825,7 @@ export default function App(){
     {screen==='steps-history'&&<StepsHistoryV17 dailySteps={dailySteps} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
     {screen==='stats'&&<StatisticsV17 desktop={desktop} userId={userId} onProfile={()=>navigate('profile')} sessions={numberedSessions} dailySteps={dailySteps} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
     {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>}
-    {screen==='feed'&&<FeedScreen key={userId} userId={userId}/>}
+    {screen==='feed'&&<FeedScreen key={userId} userId={userId} appUpdate={appUpdate}/>}
     {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType} favoriteIds={favoriteIds} onFavorite={toggleFavorite}/>}
     {screen==='gym'&&<GymTraining userId={authSession.user.id} onTrainerWorkout={()=>navigate('coach-workout')} onApplySplit={days=>requestTemplateChange(monthlyTemplates(todayMoscow(),days))} sessions={numberedSessions} gymTemplates={gymTemplates} onSaveTemplate={saveTemplate} onBack={()=>goBack('add-training')} onHistory={()=>navigate('gym-history')} onSave={saveSession} onTrainerRequest={requestTrainer}/>}
     {screen==='gym-history'&&<GymHistory onRepeat={repeatGymSession} sessions={numberedSessions.filter(s=>s.type==='gym'&&isHistorySession(s))} onBack={()=>goBack('gym')}/>}
@@ -1841,7 +1836,7 @@ export default function App(){
       <div><button type="button" className="secondary-dark" disabled={gymTemplateSaving} onClick={()=>setGymTemplateChange(null)}>Отмена</button>
       <button type="button" className="gradient-button" disabled={gymTemplateSaving} onClick={()=>confirmTemplateChange(gymTemplateChange)}>{gymTemplateSaving?'Сохраняем…':gymTemplateChange.slots.length?'Заменить':'Повторить'}</button></div>
     </section></div>}
-    {screen==='outdoor'&&<OutdoorTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onSave={saveSession} onSaveExpedition={saveExpedition}/>}
+    {screen==='outdoor'&&<OutdoorTraining userId={userId} dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onSave={saveSession} onSaveExpedition={saveExpedition}/>}
     {screen==='crossfit'&&<CrossFitTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onBack={()=>goBack('add-training')} onSave={saveSession}/>}
     {screen==='workout'&&<WorkoutTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onHistory={()=>navigate('workout-history')} onSave={saveSession}/>}
     {screen==='workout-history'&&<WorkoutHistory sessions={numberedSessions.filter(s=>s.type==='workout'&&isHistorySession(s))} onBack={()=>goBack('workout')}/>}
@@ -1849,7 +1844,7 @@ export default function App(){
     {screen==='combat-history'&&<CombatHistory sessions={numberedSessions.filter(s=>s.type==='combat'&&isHistorySession(s))} onBack={()=>goBack('combat')}/>}
     {screen==='hike'&&<HikeTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} sessions={numberedSessions} onBack={()=>goBack('add-training')} onHistory={()=>navigate('hike-history')} onSave={saveSession}/>}
     {screen==='hike-history'&&<HikeHistory sessions={numberedSessions.filter(s=>s.type==='hike'&&isHistorySession(s))} onBack={()=>goBack('hike')}/>}
-    {screen==='about'&&<AboutScreen onGuide={()=>navigate('guide')}/>}
+    {screen==='about'&&<AboutScreen appUpdate={appUpdate} onGuide={()=>navigate('guide')}/>}
     {screen==='guide'&&<GuideScreen onBack={()=>goBack('about')}/>}
     {screen==='profile'&&<ProfileScreen desktop={desktop} userId={userId} onPlanner={()=>navigate('planner')} onStats={()=>navigate('stats')} profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
     {trainerOpen&&<TrainerModal onClose={()=>setTrainerOpen(false)} onWorkout={()=>{setTrainerOpen(false);navigate('coach-workout');}}/>}
@@ -1870,11 +1865,25 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({desktop,userId,onNavigate,onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
+function Home({desktop,userId,updateUnread,onNavigate,onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [calendarOpen,setCalendarOpen]=useState(false);
-  const events=pointEvents(sessions,dailySteps,expeditionDays).slice(-10).reverse();
+  const [pointHistory,setPointHistory]=useState({userId:null,status:'idle',events:[]});
+  const events=pointHistory.userId===userId?pointHistory.events:[];
+  useEffect(()=>{
+    if(!pointsOpen||!userId)return;
+    const controller=new AbortController();
+    setPointHistory(prev=>({userId,status:'loading',events:prev.userId===userId?prev.events:[]}));
+    (async()=>{
+      try{
+        const {data,error}=await supabase.rpc('member_point_events',{p_user_id:userId,p_limit:10}).abortSignal(controller.signal);
+        if(error)throw error;
+        if(!controller.signal.aborted)setPointHistory({userId,status:'ready',events:Array.isArray(data)?data:[]});
+      }catch{if(!controller.signal.aborted)setPointHistory(prev=>({...prev,status:'error'}));}
+    })();
+    return()=>controller.abort();
+  },[pointsOpen,userId,profile?.points]);
   const unreadNotifications=adminUnreadCount;
   const [adminPermission,setAdminPermission]=useState('');
   const [adminPushBusy,setAdminPushBusy]=useState(false);
@@ -1889,11 +1898,11 @@ function Home({desktop,userId,onNavigate,onOpenProfile,schedule,sessions,profile
   const averageSteps30=stepAverageSource.length?Math.round(stepAverageSource.reduce((sum,x)=>sum+Number(x.steps||0),0)/stepAverageSource.length):0;
 
   return <main className="main-screen home-no-scroll">
-    {desktop?<DesktopDashboard userId={userId} profile={profile} schedule={schedule} sessions={sessions} dailySteps={dailySteps} today={todayKey} monthWorkouts={monthWorkouts} streak={streak} season={season} programDay={programDay} onNavigate={onNavigate} onOpenWorkout={onOpenWorkout} onOpenPlan={date=>{setSelectedDateKey(date);onNavigate('planner');}} onPoints={()=>setPointsOpen(true)} onOpenSteps={onOpenSteps} onOpenFeed={onOpenFeed} onTrainer={onTrainer} notificationControl={<><FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>{isBoss&&<button type="button" className="admin-bell" aria-label="Личные уведомления" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}}><BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}</button>}</>} favoriteActions={ACTIVITIES.filter(a=>favoriteIds.includes(a.id)).map(a=>({...a,open:()=>onOpenFavorite(a.id)}))} syncNotice={syncNotice} onSyncOffline={onSyncOffline} saveNotice={saveNotice}/>:<>
+    {desktop?<DesktopDashboard userId={userId} profile={profile} schedule={schedule} sessions={sessions} dailySteps={dailySteps} today={todayKey} monthWorkouts={monthWorkouts} streak={streak} season={season} programDay={programDay} onNavigate={onNavigate} onOpenWorkout={onOpenWorkout} onOpenPlan={date=>{setSelectedDateKey(date);onNavigate('planner');}} onPoints={()=>setPointsOpen(true)} onOpenSteps={onOpenSteps} onOpenFeed={onOpenFeed} onTrainer={onTrainer} notificationControl={<><FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'} updateUnread={updateUnread}/>{isBoss&&<button type="button" className="admin-bell" aria-label="Личные уведомления" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}}><BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}</button>}</>} favoriteActions={ACTIVITIES.filter(a=>favoriteIds.includes(a.id)).map(a=>({...a,open:()=>onOpenFavorite(a.id)}))} syncNotice={syncNotice} onSyncOffline={onSyncOffline} saveNotice={saveNotice}/>:<>
     <header className="topbar home-topbar">
       <div className="home-notification-actions home-notifications-wide">
         <Brand compact/>
-        <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'}/>
+        <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'} updateUnread={updateUnread}/>
         {isBoss&&<button type="button" className="admin-bell" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}} aria-label="Личные уведомления">
           <BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}
         </button>}
@@ -1950,7 +1959,7 @@ function Home({desktop,userId,onNavigate,onOpenProfile,schedule,sessions,profile
             ?(dailySteps.find(x=>x.date===localDateKey())?.steps?.toLocaleString('ru-RU')??'Нет данных')
             :stepsSyncing?'Синхронизация…':stepsStatus==='stale'?'Нет свежих данных':'Шаги за сегодня'}</strong>
           <small>{
-            stepsStatus==='ready'?'шаги из Health Connect'
+            stepsStatus==='ready'?(dailySteps.find(x=>x.date===localDateKey())?.source==='android_step_counter'?'датчик Android':dailySteps.find(x=>x.date===localDateKey())?.source==='manual_verified'?'проверенные данные':'системные шаги')
             :stepsStatus==='web'?'история из Android-приложения'
             :stepsStatus==='stale'?'проверить источник шагов'
             :stepsStatus==='unavailable'?'Нет системного источника шагов'
@@ -2008,9 +2017,11 @@ function Home({desktop,userId,onNavigate,onOpenProfile,schedule,sessions,profile
     {pointsOpen&&<div className="modal-backdrop" onClick={()=>setPointsOpen(false)}>
       <section className="points-modal" onClick={e=>e.stopPropagation()}>
         <header><div><small>Сезон {season.name}</small><h2>История баллов</h2></div><button onClick={()=>setPointsOpen(false)}>×</button></header>
-        {!events.length&&<div className="empty-state compact-empty">Начислений в этом сезоне пока нет.</div>}
-        <div className="points-events">{events.map(event=><article key={event.id}>
-          <div><strong>{formatDate(event.date,{day:'numeric',month:'long'})}</strong><small>{event.reasons}</small></div>
+        {pointHistory.status==='loading'&&<div className="empty-state compact-empty">Обновляем начисления…</div>}
+        {pointHistory.status==='error'&&<div className="empty-state compact-empty">{events.length?'Показаны последние полученные начисления.':'Не удалось получить начисления с сервера.'}</div>}
+        {pointHistory.status==='ready'&&!events.length&&<div className="empty-state compact-empty">Начислений в этом сезоне пока нет.</div>}
+        <div className="points-events">{events.map((event,index)=><article key={event.event_date+'-'+index}>
+          <div><strong>{formatDate(event.event_date,{day:'numeric',month:'long'})}</strong><small>{event.reason}</small></div>
           <b className={event.delta>=0?'plus':'minus'}>{event.delta>=0?'+':''}{event.delta}</b>
         </article>)}</div>
       </section>
@@ -2143,7 +2154,7 @@ function ProfileScreen({desktop,userId,onPlanner,onStats,profile,email,isBoss,on
  <form className="glass-card" onSubmit={savePassword} style={{padding:16,marginBottom:12}}><h2>Безопасность</h2><label>Новый пароль <input type="password" autoComplete="new-password" minLength="8" value={password} onChange={e=>setPassword(e.target.value)}/></label><button type="submit" className="secondary-button">Сменить пароль</button>{passwordNotice&&<p role="status">{passwordNotice}</p>}</form>
  <section className="glass-card" style={{padding:16,marginBottom:12}}><h2>Подписки</h2><p>Информация о подписке тренера и доступных возможностях.</p></section>
  {desktop&&<><DesktopPersonalDetails userId={userId}/><DesktopNutrition userId={userId} profile={profile}/></>}
- {isBoss&&<AdminUsersPanel/>}
+ {isBoss&&<><AdminUsersPanel/><AdminDiagnostics key={userId}/></>}
  </main>;
 }
 function GuideScreen({onBack}){
@@ -2159,10 +2170,11 @@ function GuideScreen({onBack}){
     <ol className="forma-guide-list" role="list">{steps.map(([t,d],i)=><li className="glass-card" key={t}><b className="forma-guide-number">{i+1}</b><div><strong>{t}</strong><p>{d}</p></div></li>)}</ol>
   </main>;
 }
-function AboutScreen({onGuide}){
+function AboutScreen({onGuide,appUpdate}){
   const [iosHelp,setIosHelp]=useState(false);
 
   function openAndroid(){
+    if(Capacitor.getPlatform()==='android'&&appUpdate?.notice?.status==='incompatible')return;
     window.open(ANDROID_APK_URL,'_blank','noopener,noreferrer');
   }
 
@@ -2175,7 +2187,8 @@ function AboutScreen({onGuide}){
     <h1>О приложении</h1>
     <section className="download-card glass-card compact-download" aria-label="Установка FORMA">
       <div>
-        <button className="secondary-dark" onClick={openAndroid}>Скачать APK</button>
+        <button className="secondary-dark" onClick={openAndroid} disabled={Capacitor.getPlatform()==='android'&&appUpdate?.notice?.status==='incompatible'}>Скачать APK</button>
+        {appUpdate?.notice?.status==='incompatible'&&<small>Текущая установка имеет другой ключ подписи. Не удаляй её.</small>}
         <button className="secondary-dark" onClick={openIos}>Установить на iPhone</button>
       </div>
       {iosHelp&&<div className="ios-install-help">
@@ -2630,7 +2643,7 @@ function expeditionDays(points=[]){
   return [...map.values()].sort((x,y)=>x.date.localeCompare(y.date));
 }
 
-function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedition}){
+function OutdoorTraining({userId,dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedition}){
   const initialDraft=loadExpeditionDraft();
   const [mode,setMode]=useState(initialDraft?'hike':'bike');
   const [manualOpen,setManualOpen]=useState(false);
@@ -2680,7 +2693,7 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
         }
         const completed=await Flaneuring.getCompleted();
         if(completed?.sessionId&&completed?.endedAt){
-          const payload=flaneuringPayload(completed);
+          const payload={...flaneuringPayload(completed),emitGpsFinish:true};
           setMode('flaneuring');setResult(payload);
           try{
             setSaving(true);
@@ -2729,12 +2742,10 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
     if(summary.points.length<2||summary.distance<=0){setGpsMessage('Маршрут не записался. Внесите тренировку вручную.');setManualOpen(true);return;}
     const finishedAt=new Date().toISOString();
     const resultData={draftId:crypto.randomUUID(),...summary,type:mode,mode,title:title.trim()||meta.label,date:localDateKey(),routePoints:compactRoutePoints(summary.points),movingDuration:Math.round(summary.movingSeconds),stopDuration:Math.round(summary.stopSeconds),stopCount:summary.stopCount,transportDistance:summary.transportDistance,duration:Math.round(summary.totalSeconds),avgSpeed:summary.avgSpeed,maxSpeed:summary.maxSpeed,gpsVerified:true,trackingMode:'gps',gpsFilteredPoints:summary.filteredPoints||0,gpsDiscontinuities:summary.discontinuities||0,gpsSpoofDetected:summary.spoofDetected===true,ratingEligible:mode==='moto'?summary.distance>=150:true,hikeDays:mode==='hike'?1:null,hikeDistance:mode==='hike'?summary.distance:null,startedAt:startedRef.current,endedAt:finishedAt};
-    queuePendingGpsSession(resultData);
+    resultData.ownerId=userId;
+    resultData.emitGpsFinish=true;
     setResult(resultData);
-    try{
-      const user=(await supabase.auth.getSession())?.data?.session?.user;
-      if(user)await supabase.from('feed_events').insert({actor_id:user.id,event_type:'gps_finished',activity_type:mode,title:resultData.title,payload:{distance:resultData.distance,duration:resultData.duration,moving_duration:resultData.movingDuration,stop_duration:resultData.stopDuration,stop_count:resultData.stopCount,transport_distance:resultData.transportDistance,avg_speed:resultData.avgSpeed,max_speed:resultData.maxSpeed}});
-    }catch(err){console.warn('Forma GPS finish feed failed',err);}
+    try{queuePendingGpsSession(resultData);}catch{setGpsMessage('Не получилось сохранить маршрут на устройстве. Не закрывай экран; освободи место и повтори сохранение.');}
   }
 
   async function startGps(){
@@ -2749,7 +2760,7 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
       });
       watchRef.current='gps';setTracking(true);
       try{
-        const user=(await supabase.auth.getSession())?.data?.session?.user;
+        const user=(await getSharedSession())?.data?.session?.user;
         if(user)await supabase.from('feed_events').insert({actor_id:user.id,event_type:'gps_started',activity_type:mode,title:title.trim()||meta.label,payload:{started_at:startedRef.current}});
       }catch(feedErr){
         console.warn('Forma GPS feed start skipped offline',feedErr);
@@ -2773,7 +2784,7 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
       setTrackPoints(pointsRef.current);
       watchRef.current='flaneuring-native';setTracking(true);
       try{
-        const user=(await supabase.auth.getSession())?.data?.session?.user;
+        const user=(await getSharedSession())?.data?.session?.user;
         if(user)await supabase.from('feed_events').insert({actor_id:user.id,event_type:'gps_started',activity_type:'flaneuring',title:'Фланирование',payload:{started_at:new Date(startedRef.current).toISOString()}});
       }catch(feedErr){console.warn('Forma flaneuring feed start failed offline',feedErr);}
     }catch(err){
@@ -2788,7 +2799,7 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
     setSaving(true);setGpsMessage('');
     try{
       const completed=await Flaneuring.stop();
-      const payload=flaneuringPayload(completed);
+      const payload={...flaneuringPayload(completed),emitGpsFinish:true};
       setTracking(false);watchRef.current=null;setFlaneuringState(null);setResult(payload);
       try{
         await onSave(payload);
@@ -2820,7 +2831,7 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
     if(!verified.length){setGpsMessage('Пока недостаточно контрольных GPS-точек. Продолжите запись похода.');return;}
     setSaving(true);
     try{
-      await onSaveExpedition({title:draft.title||'Многодневный поход',startDate:verified[0].date,days:verified,distance:summary.distance,duration:summary.totalSeconds,movingDuration:summary.movingSeconds,transportDistance:summary.transportDistance,routePoints:compactRoutePoints(summary.points),startedAt:draft.startedAt,endedAt:new Date().toISOString()});
+      await onSaveExpedition({draftId:draft.id,title:draft.title||'Многодневный поход',startDate:verified[0].date,days:verified,distance:summary.distance,duration:summary.totalSeconds,movingDuration:summary.movingSeconds,transportDistance:summary.transportDistance,routePoints:compactRoutePoints(summary.points),startedAt:draft.startedAt,endedAt:new Date().toISOString()});
       persistExpeditionDraft(null);setExpedition(null);pointsRef.current=[];setTrackPoints([]);
     }catch(err){
       console.warn('Forma expedition sync failed',err);setGpsMessage('Поход сохранён на телефоне. Данные не потеряны — синхронизируйте, когда появится интернет.');
@@ -2846,13 +2857,15 @@ function OutdoorTraining({dateKey,setDateKey,sessions,onBack,onSave,onSaveExpedi
         await Flaneuring.clearCompleted({sessionId:result.draftId}).catch(()=>{});
         return;
       }
-      const payload={draftId:result.draftId,type:result.type||mode,date:result.date||localDateKey(),title:result.title,distance:result.distance,duration:result.duration,movingDuration:result.movingDuration,stopDuration:result.stopDuration,stopCount:result.stopCount,transportDistance:result.transportDistance,avgSpeed:result.avgSpeed,maxSpeed:result.maxSpeed,routePoints:result.routePoints,startedAt:result.startedAt,endedAt:result.endedAt,trackingMode:'gps',gpsVerified:true,gpsFilteredPoints:result.filteredPoints??0,gpsDiscontinuities:result.discontinuities??0,gpsSpoofDetected:result.spoofDetected===true,ratingEligible:(result.type||mode)==='moto'?result.distance>=150:true};
+      const payload={draftId:result.draftId,emitGpsFinish:result.emitGpsFinish===true,type:result.type||mode,date:result.date||localDateKey(),title:result.title,distance:result.distance,duration:result.duration,movingDuration:result.movingDuration,stopDuration:result.stopDuration,stopCount:result.stopCount,transportDistance:result.transportDistance,avgSpeed:result.avgSpeed,maxSpeed:result.maxSpeed,routePoints:result.routePoints,startedAt:result.startedAt,endedAt:result.endedAt,trackingMode:'gps',gpsVerified:true,gpsFilteredPoints:result.filteredPoints??0,gpsDiscontinuities:result.discontinuities??0,gpsSpoofDetected:result.spoofDetected===true,ratingEligible:(result.type||mode)==='moto'?result.distance>=150:true};
       if((result.type||mode)==='hike'){payload.hikeDays=1;payload.hikeDistance=result.distance;}
       await onSave(payload);
       removePendingGpsSession(result.draftId);
     }catch(err){
       console.warn('Forma GPS save deferred offline',err);
-      if(result.type!=='flaneuring')queuePendingGpsSession(result);
+      if(result.type!=='flaneuring'){
+        try{queuePendingGpsSession({...result,ownerId:userId});}catch{setGpsMessage('Не удалось записать тренировку на телефон. Не закрывай экран; освободи место и повтори сохранение.');return;}
+      }
       setGpsMessage('Тренировка сохранена на телефоне. Интернет не нужен — Forma синхронизирует её автоматически, когда сеть появится.');
     }finally{setSaving(false);}
   }
@@ -3287,8 +3300,8 @@ function StepsHistoryV17({dailySteps,stepsStatus,stepsSyncing,diagnostics,onSync
       <p>{stepsStatusText(stepsStatus,dailySteps)}</p>
       {diagnostics?.checkedAt&&<small>Проверка: {new Date(diagnostics.checkedAt).toLocaleString('ru-RU')} · получено дней: {diagnostics.days}</small>}
       {diagnostics?.latest&&<small>Последний день источника: {formatDate(diagnostics.latest,{day:'numeric',month:'long'})}</small>}
-      {diagnostics?.directSensor&&<small>Системный датчик Android: {Number(diagnostics.directToday||0).toLocaleString('ru-RU')} шагов · прямое чтение телефона</small>}
-      {stepsStatus!=='web'&&<small>Текущий день: системный датчик Android · история: Health Connect · автообновление каждый час в :55</small>}
+      {diagnostics?.directToday!=null&&<small>Системный датчик Android: {Number(diagnostics.directToday).toLocaleString('ru-RU')} шагов · резервный источник</small>}
+      {stepsStatus!=='web'&&<small>Health Connect — приоритетный источник; Android — резервный. Автообновление каждый час в :55</small>}
       {stepsStatus!=='web'&&<div><button className="secondary-button" onClick={onSync} disabled={stepsSyncing}>{stepsSyncing?'Полностью обновляем…':'Обновить шаги'}</button><button className="secondary-button" onClick={onSettings}>Health Connect</button></div>}
       <details><summary>Если шаги есть в шагомере, но здесь их нет</summary><p>В Health Connect открой «Данные и доступ» → «Активность» → «Шаги» и проверь нужный день. Если записей нет, включи передачу шагов в приложении-источнике, если оно её поддерживает. Для Forma разреши чтение шагов. После этого вернись в Forma: синхронизация запускается при открытии приложения.</p></details>
     </section>
@@ -3448,22 +3461,31 @@ function MembersV17({members,profile,previousTop5}){
   </main>;
 }
 
-function FeedBell({onOpen,icon='🔔'}){
+function FeedBell({onOpen,icon='🔔',updateUnread=false}){
   const [count,setCount]=useState(0);
   useEffect(()=>{
-    let active=true;const load=async()=>{const {data}=await supabase.rpc('feed_unread_count');if(active)setCount(Number(data)||0);};load();
+    let active=true,busy=false;
+    const load=async()=>{if(!active||busy||navigator.onLine===false)return;busy=true;try{
+      const {data,error}=await supabase.rpc('feed_unread_count');if(active&&!error)setCount(Number(data)||0);
+    }catch{}finally{busy=false;}};
+    void load();
     const channel=supabase.channel('forma-feed-bell').on('postgres_changes',{event:'INSERT',schema:'public',table:'feed_events'},load).subscribe();
-    const timer=setInterval(load,30000);return()=>{active=false;clearInterval(timer);supabase.removeChannel(channel);};
+    const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void load();},30000);
+    window.addEventListener('online',load);
+    return()=>{active=false;clearInterval(timer);window.removeEventListener('online',load);supabase.removeChannel(channel);};
   },[]);
-  return <button className="feed-bell" onClick={onOpen} aria-label="Лента"><span>{icon}</span>{count>0&&<b>{count>99?'99+':count}</b>}</button>;
+  const unread=count+(updateUnread?1:0);
+  return <button className="feed-bell" onClick={onOpen} aria-label="Лента"><span>{icon}</span>{unread>0&&<b>{unread>99?'99+':unread}</b>}</button>;
 }
 function FeedEventCard({event}){
   const copy=feedEventCopy(event),meta=activityMeta(event.activity_type),p=event.payload||{};
-  return <article className={'feed-event '+event.event_type}><span className={'feed-event-icon '+(meta?.accent||'')}>{event.event_type==='new_user'?'👋':event.event_type==='gps_started'?'●':event.event_type==='gps_finished'?'✓':<ActivityGlyph type={event.activity_type} className={meta?.accent||''}/>}</span><div><strong>{copy.title}</strong><p>{copy.body}</p><small>{new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(event.created_at))}</small>{event.event_type==='gps_finished'&&Number(p.avg_speed||0)>0&&<em>Средняя {Number(p.avg_speed).toFixed(1)} км/ч</em>}</div></article>;
+  return <article className={'feed-event '+event.event_type}><span className={'feed-event-icon '+(meta?.accent||'')}>{event.event_type==='new_user'?'👋':event.event_type==='gps_started'?'●':event.event_type==='gps_finished'?'✓':<ActivityGlyph type={event.activity_type} className={meta?.accent||''}/>}</span><div><strong>{copy.title}</strong><p>{copy.body}</p><small>{feedEventDateLabel(event)}</small>{event.event_type==='gps_finished'&&Number(p.avg_speed||0)>0&&<em>Средняя {Number(p.avg_speed).toFixed(1)} км/ч</em>}</div></article>;
 }
 const DEFAULT_FEED_SETTINGS={inapp_new_user:true,inapp_gps:true,inapp_activity:true,push_enabled:true,push_new_user:true,push_gps:true,push_activity:true};
 
-function FeedScreen({userId}){
+function FeedScreen({userId,appUpdate}){
+  const notice=appUpdate?.notice;
+  useEffect(()=>{if(notice?.status==='available'&&notice.unread)appUpdate.acknowledge();},[notice?.manifest?.versionCode,notice?.unread]);
   const {events,status,retry}=useFeedEvents(userId);
   const [settings,setSettings]=useState(DEFAULT_FEED_SETTINGS),[settingsOpen,setSettingsOpen]=useState(false),[permission,setPermission]=useState('');
   useEffect(()=>{
@@ -3481,6 +3503,16 @@ function FeedScreen({userId}){
   async function permit(){setPermission((await requestDeviceNotificationPermission())?'Разрешено':'Не разрешено');}
   return <main className="tab-screen feed-screen"><div className="feed-head"><div><p className="eyebrow-dark">Сообщество</p><h1>Лента</h1></div><button onClick={()=>setSettingsOpen(v=>!v)}>⚙</button></div>
     {settingsOpen&&<section className="glass-card feed-settings"><header><strong>Уведомления</strong><button onClick={permit}>Разрешить на телефоне</button></header>{permission&&<small>{permission}</small>}<div className="feed-setting-row"><span>Новые участники</span><button className={settings.inapp_new_user?'on':''} onClick={()=>toggle('inapp_new_user')}>{settings.inapp_new_user?'Вкл':'Выкл'}</button></div><div className="feed-setting-row"><span>GPS старт / финиш</span><button className={settings.inapp_gps?'on':''} onClick={()=>toggle('inapp_gps')}>{settings.inapp_gps?'Вкл':'Выкл'}</button></div><div className="feed-setting-row"><span>Сохранённые активности</span><button className={settings.inapp_activity?'on':''} onClick={()=>toggle('inapp_activity')}>{settings.inapp_activity?'Вкл':'Выкл'}</button></div><hr/><div className="feed-setting-row"><span>Уведомления на телефон</span><button className={settings.push_enabled?'on':''} onClick={()=>toggle('push_enabled')}>{settings.push_enabled?'Вкл':'Выкл'}</button></div>{settings.push_enabled&&<><div className="feed-setting-row minor"><span>Новые участники</span><button className={settings.push_new_user?'on':''} onClick={()=>toggle('push_new_user')}>{settings.push_new_user?'Вкл':'Выкл'}</button></div><div className="feed-setting-row minor"><span>GPS</span><button className={settings.push_gps?'on':''} onClick={()=>toggle('push_gps')}>{settings.push_gps?'Вкл':'Выкл'}</button></div><div className="feed-setting-row minor"><span>Обычные активности</span><button className={settings.push_activity?'on':''} onClick={()=>toggle('push_activity')}>{settings.push_activity?'Вкл':'Выкл'}</button></div></>}</section>}
+    {Capacitor.getPlatform()==='android'&&<section className="glass-card feed-settings" aria-label="Обновление FORMA">
+      <header><strong>{notice?.status==='available'?'Новая версия FORMA '+notice.manifest.versionName:'Обновление FORMA'}</strong>
+        <button type="button" disabled={appUpdate?.checking} onClick={()=>appUpdate?.check()}>{appUpdate?.checking?'Проверяю…':'Проверить'}</button></header>
+      {appUpdate?.error&&<small role="status">{appUpdate.error}</small>}
+      {notice?.status==='available'&&<><p>Обновление совместимо с установленной подписью. Не удаляй приложение: Android предложит установить новую версию поверх текущей.</p>
+        <button type="button" className="secondary-dark" onClick={()=>window.open(notice.apkUrl,'_blank','noopener,noreferrer')}>Скачать обновление</button></>}
+      {notice?.status==='incompatible'&&<p role="status">Подписанный канал использует другой ключ. Не удаляй приложение: сначала нужно проверить безопасный перенос данных.</p>}
+      {notice?.status==='current'&&<p>Установлена актуальная версия.</p>}
+      {(!notice||['unknown','invalid','unknown-installed'].includes(notice.status))&&<p>Пока нет подтверждённой информации об обновлении.</p>}
+    </section>}
     <div className="feed-list">
       {status==='loading'&&!events.length&&<div className="empty-state" role="status">Загружаем ленту…</div>}
       {status==='error'&&<div className="empty-state"><p role="status">Не удалось обновить ленту.</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}

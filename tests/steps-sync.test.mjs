@@ -67,3 +67,82 @@ test('fresh Health Connect totals replace inflated sensor values without summing
     {date,steps:9000,source:'health_connect'},
   ]);
 });
+
+test('native observations distinguish unknown day from zero, reject legacy and invalid rows',async()=>{
+ const {nativeStepRows}=await import('../src/steps-sync.js');
+ const date='2026-10-13';
+ assert.deepEqual(nativeStepRows({date,todaySteps:null},now),[]);
+ assert.deepEqual(nativeStepRows({rows:[
+   {date,steps:null},{date:'2026-10-12',steps:0},
+   {date:'2026-10-11',steps:1200},{date:'2026-10-11',steps:1200},
+   {date:'2026-10-14',steps:999},{date:'2026-02-31',steps:11},
+   {date:'2026-10-10',steps:''}
+ ]},now),[
+   {date:'2026-10-11',steps:1200,source:'android_step_counter'},
+   {date:'2026-10-12',steps:0,source:'android_step_counter'}
+ ]);
+});
+
+test('hourly retries are deduplicated and conflicting overlapping buckets are not added',()=>{
+ const hour=(h,value,endHour=h+1)=>({
+   startDate:new Date(2026,9,12,h).toISOString(),
+   endDate:new Date(2026,9,12,endHour).toISOString(),value
+ });
+ assert.deepEqual(sumStepSamplesByDate([hour(8,100),hour(8,100),hour(9,200)],now),[
+   {date:'2026-10-12',steps:300}
+ ]);
+ assert.deepEqual(sumStepSamplesByDate([hour(8,100),hour(8,200)],now),[]);
+ assert.deepEqual(sumStepSamplesByDate([hour(8,100,10),hour(9,200)],now),[]);
+});
+
+test('ambiguous day-spanning aggregate is omitted rather than attributed to one date',()=>{
+ const value=1000;
+ assert.deepEqual(normalizeStepSamples([{
+   startDate:new Date(2026,9,11,0).toISOString(),
+   endDate:new Date(2026,9,12,1).toISOString(),value
+ }],now),[]);
+ assert.deepEqual(normalizeStepSamples([sample(12,100),sample(12,200)],now),[]);
+});
+
+test('persisted Health Connect days are protected from native and incomplete hourly downgrade',async()=>{
+ const {selectStepRows,changedStepRows}=await import('../src/steps-sync.js');
+ const source='health_connect',sensor='android_step_counter';
+ const stored=[
+   {date:'2026-10-10',steps:7000,source},
+   {date:'2026-10-11',steps:13000,source:sensor},
+   {date:'2026-10-12',steps:7000,source},
+ ];
+ const native=[{date:'2026-10-10',steps:19000},{date:'2026-10-11',steps:5000},{date:'2026-10-12',steps:18000}];
+ const hourly=[{date:'2026-10-12',steps:500}];
+ const daily=[{date:'2026-10-11',steps:6500},{date:'2026-10-13',steps:0}];
+ assert.deepEqual(selectStepRows([],hourly,native,stored),[]);
+ assert.deepEqual(changedStepRows(stored,selectStepRows(daily,hourly,native,stored)),[
+   {date:'2026-10-11',steps:6500,source},
+   {date:'2026-10-13',steps:0,source}
+ ]);
+});
+
+test('reconnect sends only changed day values and source, not the entire offline history',async()=>{
+ const {selectStepRows,changedStepRows}=await import('../src/steps-sync.js');
+ const source='android_step_counter';
+ const stored=[
+   {date:'2026-10-10',steps:50,source},
+   {date:'2026-10-11',steps:60,source}
+ ];
+ const observed=[...stored,{date:'2026-10-12',steps:300,source}];
+ assert.deepEqual(changedStepRows(stored,selectStepRows([],[],observed,stored)),[
+   {date:'2026-10-12',steps:300,source}
+ ]);
+ assert.deepEqual(changedStepRows(observed,selectStepRows([],[],observed,observed)),[]);
+ assert.deepEqual(changedStepRows(stored,selectStepRows([{date:'2026-10-10',steps:50}],[],[],stored)),[
+   {date:'2026-10-10',steps:50,source:'health_connect'}
+ ]);
+});
+
+test('manually verified daily records are protected from every automatic source',async()=>{
+ const {selectStepRows,changedStepRows}=await import('../src/steps-sync.js');
+ const date='2026-10-12',stored=[{date,steps:6500,source:'manual_verified'}];
+ const rows=selectStepRows([{date,steps:7100}],[{date,steps:8000}],[{date,steps:18000}],stored);
+ assert.deepEqual(rows,[]);
+ assert.deepEqual(changedStepRows(stored,rows),[]);
+});

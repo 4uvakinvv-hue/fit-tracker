@@ -1,0 +1,29 @@
+/* Scoped to the added administrator block; no existing screen redesign. */
+.admin-diagnostics .admin-users-list article{
+  grid-template-columns:minmax(0,1fr);
+  align-items:start;
+  min-width:0;
+}
+.admin-diagnostics .admin-users-body,
+.admin-diagnostics .admin-user-main,
+.admin-diagnostic-detail{min-width:0; max-width:100%;}
+.admin-diagnostics .admin-users-body p,
+.admin-diagnostics .admin-users-body small,
+.admin-diagnostic-detail{color:inherit; font-size:12px; line-height:1.45;}
+.admin-diagnostics .admin-user-main strong{font-size:13px;}
+.admin-diagnostics .admin-user-main small{display:block;font-size:12px;line-height:1.5;}
+.admin-diagnostics .admin-user-main button{margin-top:8px;min-height:36px;font-size:12px;}
+.admin-diagnostic-report{padding:10px;margin-top:8px;overflow-wrap:anywhere;}
+.admin-diagnostic-report strong{font-size:12px;}
+.admin-diagnostic-report dl{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  align-items:start;gap:6px;margin:12px 0;
+}
+.admin-diagnostic-report dt,.admin-diagnostic-report dd{margin:0;min-width:0;}
+.admin-diagnostic-report dd{font-weight:600;}
+.admin-diagnostic-detail details{margin-top:10px;}
+.admin-diagnostic-detail ul{padding-left:18px;}
+@media (max-width:320px){
+  .admin-diagnostic-report dl{grid-template-columns:minmax(0,1fr);}
+  .admin-diagnostic-report dd{margin-bottom:5px;}
+}

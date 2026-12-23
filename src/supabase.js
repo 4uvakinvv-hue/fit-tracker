@@ -1,10 +1,13 @@
+import {diagnostics} from './diagnostics.js';
 import { createClient } from '@supabase/supabase-js';
 import {AUTH_STORAGE_KEY} from './offline-store.js';
+import {createSessionReader} from './sync-manager.js';
 
 const supabaseUrl = 'https://osxxmmutwehabkvylkki.supabase.co';
 const supabaseKey = 'sb_publishable_gz-nZ6AqOiz8dXF3TVkXoQ_TBceFTXW';
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
+  global: {fetch: diagnostics.makeFetch((input,init)=>globalThis.fetch(input,init))},
   auth: {
     storageKey: AUTH_STORAGE_KEY,
     persistSession: true,
@@ -12,3 +15,7 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
     detectSessionInUrl: true,
   },
 });
+
+// The SDK already owns token refresh/rotation; do not call refreshSession on resume.
+// Share simultaneous explicit session checks within this app instance.
+export const getSharedSession=createSessionReader(supabase.auth);

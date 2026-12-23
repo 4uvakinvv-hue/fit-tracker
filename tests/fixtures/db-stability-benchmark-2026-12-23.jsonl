@@ -1,0 +1,4 @@
+{"users":10,"rows":300,"sessions":70,"oldBoardMs":32,"newMembersMs":24,"newCoreMs":2,"oldUnchanged3Ms":38,"newUnchanged3Ms":7,"oldChanged3Ms":40,"newChanged3Ms":5,"newUnchangedCount":0,"newChangedCount":3}
+{"users":100,"rows":3000,"sessions":700,"oldBoardMs":178,"newMembersMs":153,"newCoreMs":2,"oldUnchanged3Ms":323,"newUnchanged3Ms":3,"oldChanged3Ms":282,"newChanged3Ms":3,"newUnchangedCount":0,"newChangedCount":3}
+{"users":500,"rows":15000,"sessions":3500,"oldBoardMs":689,"newMembersMs":864,"newCoreMs":3,"oldUnchanged3Ms":1203,"newUnchanged3Ms":3,"oldChanged3Ms":1437,"newChanged3Ms":4,"newUnchangedCount":0,"newChangedCount":3}
+{"users":1000,"rows":30000,"sessions":7000,"oldBoardMs":1502,"newMembersMs":1560,"newCoreMs":4,"oldUnchanged3Ms":2713,"newUnchanged3Ms":5,"oldChanged3Ms":3293,"newChanged3Ms":4,"newUnchangedCount":0,"newChangedCount":3}
