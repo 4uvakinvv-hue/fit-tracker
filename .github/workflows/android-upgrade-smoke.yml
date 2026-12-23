@@ -1,0 +1,104 @@
+name: FORMA signed APK upgrade smoke
+on:
+  push:
+    branches: ['test/forma-3.4-upgrade-smoke']
+    paths: ['.github/workflows/android-upgrade-smoke.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 35]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: 4uvakinvv-hue/fit-tracker
+      CERT: 4367c4c345e8bd7f9a88cc902d6b48032e8608a1f43805733e9578deefa8d5bc
+      API: ${{ matrix.api }}
+    steps:
+      - name: Fetch and verify exact signed APKs
+        run: |
+          set -euo pipefail
+          mkdir -p old direct store
+          gh release download android-signed-current --pattern forma-android.apk --dir old
+          gh api /repos/$GH_REPO/actions/artifacts/17676578419/zip > direct.zip
+          gh api /repos/$GH_REPO/actions/artifacts/17678535494/zip > store.zip
+          echo "da5a30dba3b8fcdde15cc69a52f9b023a39f8d1edd8117fe135a93437f621fd6  old/forma-android.apk" | sha256sum --check
+          echo "a32e478ac0e42f42d167719705bb8ca4339d3ee15863606e3c74ed57a1926dc1  direct.zip" | sha256sum --check
+          echo "abcba82573bd3077d249417b65bafce49ffa6c77ed278085a0bf6f917a8663ec  store.zip" | sha256sum --check
+          unzip -q direct.zip -d direct
+          unzip -q store.zip -d store
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          for apk in old/forma-android.apk direct/forma-direct-v3.4.apk store/forma-rustore-v3.4.apk; do
+            signer=$("$bt/apksigner" verify --print-certs "$apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+            test "$signer" = "$CERT"
+            "$bt/aapt" dump badging "$apk" | (head -n1; cat >/dev/null)
+            sha256sum "$apk"
+          done
+          "$bt/aapt" dump permissions direct/forma-direct-v3.4.apk > direct-permissions.txt
+          "$bt/aapt" dump permissions store/forma-rustore-v3.4.apk > store-permissions.txt
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' direct-permissions.txt
+          ! grep -E 'UPDATE_PACKAGES_WITHOUT_USER_ACTION' direct-permissions.txt
+          ! grep -E 'REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION' store-permissions.txt
+      - name: Boot Android emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          system="system-images;android-${API};google_apis;x86_64"
+          "$sdkmanager" "$system"
+          echo no | "$avdmanager" create avd --force --name forma-smoke --package "$system"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd forma-smoke -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell svc wifi disable
+          adb shell svc data disable
+      - name: Install original, launch offline, upgrade without uninstall and relaunch
+        run: |
+          set -euo pipefail
+          adb install old/forma-android.apk | grep Success
+          adb shell dumpsys package ru.forma.app > before.txt
+          grep -F 'versionCode=3301' before.txt
+          adb shell am start -W -n ru.forma.app/.MainActivity
+          sleep 12
+          adb shell pidof ru.forma.app
+          adb shell dumpsys activity activities | grep -F 'ru.forma.app/.MainActivity' > before-activity.txt
+          adb install -r direct/forma-direct-v3.4.apk | grep Success
+          adb shell dumpsys package ru.forma.app > after.txt
+          grep -F 'versionCode=3401' after.txt
+          grep -F 'versionName=3.4' after.txt
+          before=$(grep -m1 'firstInstallTime=' before.txt | xargs)
+          after=$(grep -m1 'firstInstallTime=' after.txt | xargs)
+          test -n "$before"; test "$before" = "$after"
+          adb shell am start -W -n ru.forma.app/.MainActivity
+          sleep 12
+          adb shell pidof ru.forma.app
+          adb shell dumpsys activity activities | grep -F 'ru.forma.app/.MainActivity' > after-activity.txt
+          adb logcat -d -b crash > crash.txt
+          ! grep -F 'Process: ru.forma.app' crash.txt
+          echo "PASS: exact signed 3.3 to 3.4 upgrade without uninstall, preserved firstInstallTime, offline activity launch on API $API"
+      - name: Preserve verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-smoke-api-${{ matrix.api }}
+          path: |
+            before.txt
+            after.txt
+            before-activity.txt
+            after-activity.txt
+            direct-permissions.txt
+            store-permissions.txt
+            crash.txt
+            emulator.log
+          if-no-files-found: warn
