@@ -1,3 +1,4 @@
+import SeasonalAtmosphere from './SeasonalAtmosphere.jsx';
 import {useAppUpdate} from './use-app-update.js';
 import AdminDiagnostics from './AdminDiagnostics.jsx';
 import {diagnostics,diagnosticDevice} from './diagnostics.js';
@@ -22,6 +23,8 @@ import {GROUPS,todayMoscow,setManualGroup} from './gym-drafts.js';
 import {monthlyTemplates,repeatTemplate} from './gym-monthly.js';
 import TrainerWorkout from './TrainerWorkout.jsx';
 import ProfileName from './ProfileName.jsx';
+import DeleteAccount from './DeleteAccount.jsx';
+import {clearDeletedAccountStorage,PROTECTED_FORMA_OWNER} from './delete-account.js';
 import {ProfileAvatar,ProfileAvatarEditor} from './ProfileAvatar.jsx';
 import {rowVolume} from './coach-volume.js';
 import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, selectStepRows, nativeStepRows, changedStepRows, nextHourly55 } from './steps-sync.js';
@@ -1799,6 +1802,29 @@ export default function App(){
     if(!countError)setAdminUnreadCount(Number(count)||0);
   }
 
+  async function finishAccountDeletion(id){
+    if(authRef.current?.user?.id!==id)return;
+    // Stop all user-specific requests before deleting local copies. Do not retain
+    // old identity for background writes while GoTrue clears the revoked session.
+    syncManager.setOwner(null);diagnostics.setContext(null);
+    setBooting(true);
+    if(Capacitor.getPlatform()==='android')void StepCounter.clearActiveUser({userId:id}).catch(()=>{});
+    try{
+      clearDeletedAccountStorage(localStorage,id,{clearAuth:false});
+      // GPS queue is now owner-scoped. Preserve other users and legacy unassigned
+      // records rather than discarding them as a side effect of account deletion.
+      persistPendingGpsSessions(loadPendingGpsSessions().filter(item=>item.ownerId!==id));
+      const draft=loadExpeditionDraft();
+      if(draft?.ownerId===id||draft?.userId===id)persistExpeditionDraft(null);
+    }catch{/* never undo remote deletion for a storage failure */}
+    try{if(authRef.current?.user?.id===id)await supabase.auth.signOut({scope:'local'});}catch{/* remote account is already gone */}
+    try{clearDeletedAccountStorage(localStorage,id);}catch{/* local storage can be unavailable */}
+    if(authRef.current?.user?.id===id){
+      authRef.current=null;setAuthSession(null);setReadyUser(null);setScreen('home');
+    }
+    if(!authRef.current?.user){setAuthNotice('Аккаунт удалён.');setBooting(false);}
+  }
+
   function requestTrainer(){setTrainerOpen(true);}
 
   if(booting||(authSession&&!passwordRecovery&&readyUser!==authSession.user.id))return <SplashScreen progress={bootProgress} stage={bootStage}/>;
@@ -1806,7 +1832,9 @@ export default function App(){
   if(!authSession)return <AuthScreen initialNotice={authNotice}/>;
   // Cached data remains available even if a background request fails.
 
-  return <div className={`app-shell-dark season-${seasonKey()} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}${desktop?' forma-desktop':''}`}>
+  const season=seasonKey();
+  return <div className={`app-shell-dark season-${season} screen-${screen}${Capacitor.isNativePlatform()?'':' web-shell'}${desktop?' forma-desktop':''}`}>
+    <SeasonalAtmosphere season={season}/>
     {desktop&&<DesktopNav screen={screen} profile={profile} onNavigate={navigate}/>}
     {screen==='planner'&&<Suspense fallback={<main className="sub-screen fd-screen">Загружаем календарь…</main>}><DesktopPlanner key={userId} userId={userId} profile={profile} members={members} schedule={schedule} initialDate={selectedDateKey} onLegacySave={savePlan} onLegacyDelete={deletePlan} onOpenGym={()=>navigate('coach-workout')} onBack={()=>goBack('home')}/></Suspense>}
     {screen==='home'&&<Home desktop={desktop} userId={userId} updateUnread={appUpdate.notice?.status==='available'&&appUpdate.notice.unread} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={loadPendingGpsSessions().some(item=>!item.ownerId)?'Есть сохранённые GPS-записи старой версии. Подтверди аккаунт для синхронизации.':pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkNotice(networkStatus)||syncProblem} onSyncOffline={()=>{void recoverUnassignedGps().then(()=>syncGymOutbox(authRef.current,{force:true})).then(()=>loadData(true,authRef.current,{reason:'manual'})).catch(()=>setSyncProblem('Не удалось сохранить данные на устройстве.'));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
@@ -1846,7 +1874,7 @@ export default function App(){
     {screen==='hike-history'&&<HikeHistory sessions={numberedSessions.filter(s=>s.type==='hike'&&isHistorySession(s))} onBack={()=>goBack('hike')}/>}
     {screen==='about'&&<AboutScreen appUpdate={appUpdate} onGuide={()=>navigate('guide')}/>}
     {screen==='guide'&&<GuideScreen onBack={()=>goBack('about')}/>}
-    {screen==='profile'&&<ProfileScreen desktop={desktop} userId={userId} onPlanner={()=>navigate('planner')} onStats={()=>navigate('stats')} profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
+    {screen==='profile'&&<ProfileScreen desktop={desktop} userId={userId} onPlanner={()=>navigate('planner')} onStats={()=>navigate('stats')} profile={profile} email={authSession.user.email} isBoss={isBoss} onBack={()=>goBack('home')} onNameChanged={data=>{setProfile(p=>({...p,name:data.name,name_changed_at:data.name_changed_at}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,name:data.name}:m));}} onWeightChanged={weight=>setProfile(p=>({...p,body_weight_kg:weight}))} onDeleted={()=>finishAccountDeletion(userId)} onAvatarChanged={data=>{setProfile(p=>({...p,...data}));setMembers(rows=>rows.map(m=>m.id===authSession.user.id?{...m,...data}:m));}}/>}
     {trainerOpen&&<TrainerModal onClose={()=>setTrainerOpen(false)} onWorkout={()=>{setTrainerOpen(false);navigate('coach-workout');}}/>}
     {screen==='coach-workout'&&<TrainerWorkout userId={authSession.user.id} onClose={()=>goBack('gym')} onSave={saveSession} onSync={syncGymOutbox}/>}
     {screen==='why'&&<WhyScreen onBack={()=>goBack('home')}/>}
@@ -2139,7 +2167,7 @@ function AdminUsersPanel(){
   </section>;
 }
 
-function ProfileScreen({desktop,userId,onPlanner,onStats,profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged}){
+function ProfileScreen({desktop,userId,onPlanner,onStats,profile,email,isBoss,onBack,onNameChanged,onWeightChanged,onAvatarChanged,onDeleted}){
  const [weight,setWeight]=useState(profile?.body_weight_kg==null?'':String(profile.body_weight_kg));
  const [weightNotice,setWeightNotice]=useState(''),[password,setPassword]=useState(''),[passwordNotice,setPasswordNotice]=useState('');
  async function saveWeight(e){e.preventDefault();const value=Number(String(weight).replace(',','.'));if(!Number.isFinite(value)||value<20||value>400){setWeightNotice('Укажи вес от 20 до 400 кг.');return;}
@@ -2155,6 +2183,7 @@ function ProfileScreen({desktop,userId,onPlanner,onStats,profile,email,isBoss,on
  <section className="glass-card" style={{padding:16,marginBottom:12}}><h2>Подписки</h2><p>Информация о подписке тренера и доступных возможностях.</p></section>
  {desktop&&<><DesktopPersonalDetails userId={userId}/><DesktopNutrition userId={userId} profile={profile}/></>}
  {isBoss&&<><AdminUsersPanel/><AdminDiagnostics key={userId}/></>}
+ {profile?.id&&profile.id===userId&&profile.id!==PROTECTED_FORMA_OWNER&&<DeleteAccount email={email} userId={profile.id} onDeleted={onDeleted}/>}
  </main>;
 }
 function GuideScreen({onBack}){

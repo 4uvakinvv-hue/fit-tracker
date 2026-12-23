@@ -31,7 +31,7 @@ jobs:
       matrix:
         channel: [rustore]
     env:
-      RUSTORE_VERSION_CODE: '3101'
+      RUSTORE_VERSION_CODE: '3102'
     steps:
       - uses: actions/checkout@v4
 
@@ -70,7 +70,8 @@ jobs:
       - name: Configure native step counter, Health Connect and Android version
         run: |
           sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
-          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
           sed -i '/dependencies {/a\    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
           mkdir -p android/app/src/main/java/ru/forma/app
           cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
@@ -125,6 +126,7 @@ jobs:
           printf '%s\n' "$verification"
           apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
           [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
+          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-rustore-v3.1.apk
           "$build_tools/aapt" dump badging forma-rustore-v3.1.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.1'"
 
       - name: Upload RuStore APK
@@ -182,6 +184,8 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug bundleDebug
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          python ../scripts/android-health-permissions.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.1.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
           cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.1.aab

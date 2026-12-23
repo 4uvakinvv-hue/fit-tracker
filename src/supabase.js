@@ -19,3 +19,10 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
 // The SDK already owns token refresh/rotation; do not call refreshSession on resume.
 // Share simultaneous explicit session checks within this app instance.
 export const getSharedSession=createSessionReader(supabase.auth);
+
+// Fresh password verification on a separate, nonpersistent Auth client. It must not replace the active UI session.
+export function createReauthenticationClient(){
+ return createClient(supabaseUrl,supabaseKey,{
+  auth:{storageKey:AUTH_STORAGE_KEY+'-reauth',persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+ });
+}
