@@ -1,3 +1,3 @@
 import { registerPlugin } from '@capacitor/core';
-
-export const StepCounter = registerPlugin('StepCounter');
+// No Forma sensor listener, accumulator or custom worker.
+export const SystemSteps = registerPlugin('SystemSteps');

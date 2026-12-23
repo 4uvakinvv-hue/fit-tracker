@@ -2,11 +2,11 @@
 const noop=()=>{};
 export const rpcUnavailable=error=>['PGRST202','42883'].includes(error?.code);
 export function classifySyncError(error,online=true){
- if(!online)return 'offline';
+ if(!online||error?.code==='SYNC_OFFLINE')return 'offline';
  const code=String(error?.code||'');
  const status=Number(error?.status||error?.statusCode||0);
  const message=String(error?.message||'');
- if(status===401||['PGRST301','PGRST303','refresh_token_already_used','refresh_token_not_found','session_not_found','bad_jwt'].includes(code))return 'auth';
+ if(status===401||['SESSION_UNAVAILABLE','PGRST301','PGRST303','refresh_token_already_used','refresh_token_not_found','session_not_found','bad_jwt'].includes(code))return 'auth';
  if(error?.name==='AbortError'||code==='SYNC_TIMEOUT'||[502,503,504,522,523,524].includes(status)||/failed to fetch|networkerror|network request failed|load failed|timeout/i.test(message))return 'server';
  return 'partial';
 }

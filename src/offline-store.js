@@ -21,6 +21,15 @@ export function patchSnapshot(storage,user,patch){
  const before=readSnapshot(storage,user)||{profile:null,sessions:[],templates:{},schedule:{},dailySteps:[],expeditionDays:[]};
  return writeSnapshot(storage,user,{...before,...patch(before)});
 }
+// The account ID is the local namespace; never read another account's feed.
+export function readFeedCache(storage,user){
+ const saved=read(storage,key(user,'feed'));
+ return saved?.userId===user&&Array.isArray(saved.events)?{events:saved.events.slice(0,30),savedAt:saved.savedAt}:null;
+}
+export function writeFeedCache(storage,user,events){
+ if(!user||!Array.isArray(events))return false;
+ try{write(storage,key(user,'feed'),{userId:user,events:events.slice(0,30),savedAt:new Date().toISOString()});return true;}catch{return false;}
+}
 export function readCoachCache(storage,user){
  const s=read(storage,key(user,'coach'));return s?.userId===user?s:null;
 }
@@ -55,7 +64,7 @@ export function pendingCoachIds(storage,user){
 export function overlaySessions(server,items,map){
  const byId=new Map(server.map(s=>[s.id,s]));
  for(const item of items.filter(x=>x.kind==='session')){
-  if(!byId.has(item.row.id))byId.set(item.row.id,map({...item.row,created_at:item.queuedAt,rating_eligible:false,pending_sync:true}));
+  if(!byId.has(item.row.id))byId.set(item.row.id,map({...item.row,created_at:item.queuedAt,rating_eligible:false,pending_rating_eligible:item.row.rating_eligible===true,pending_sync:true}));
  }
  return [...byId.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.created_at||'').localeCompare(String(b.created_at||'')));
 }

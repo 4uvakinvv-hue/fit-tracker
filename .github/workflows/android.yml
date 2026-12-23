@@ -2,13 +2,14 @@ name: Build Android APK
 
 on:
   push:
-    branches: ["test/forma-3.2-signed"]
+    branches: ["test/forma-3.3-system-steps"]
   workflow_dispatch:
     inputs:
       rustore_version_code:
         description: "RuStore versionCode, verified higher than the last submitted build (empty = test debug artifact)"
         required: false
         type: string
+
       publish_signed:
         description: "Publish the verified signed download (main only, after owner approval)"
         required: false
@@ -31,7 +32,7 @@ jobs:
       matrix:
         channel: [rustore]
     env:
-      RUSTORE_VERSION_CODE: '3201'
+      RUSTORE_VERSION_CODE: '3301'
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +56,7 @@ jobs:
       - name: Run regression tests
         run: |
           python scripts/prepare-icons.py
-          npm test
+          node --test --test-force-exit tests/*.test.mjs
 
       - name: Build web app
         run: npm run build
@@ -72,20 +73,17 @@ jobs:
           sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
           sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
           python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
-          sed -i '/dependencies {/a\    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
+          sed -i '/dependencies {/a\    implementation "com.google.android.gms:play-services-fitness:21.2.0"\n    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
           mkdir -p android/app/src/main/java/ru/forma/app
+          cp native/android/SystemStepsPlugin.java android/app/src/main/java/ru/forma/app/SystemStepsPlugin.java
           cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
           cp native/android/AppUpdateInfoPlugin.java android/app/src/main/java/ru/forma/app/AppUpdateInfoPlugin.java
-          cp native/android/StepCounterPlugin.java android/app/src/main/java/ru/forma/app/StepCounterPlugin.java
-          cp native/android/StepCounterStore.java android/app/src/main/java/ru/forma/app/StepCounterStore.java
-          cp native/android/StepCounterAccumulator.java android/app/src/main/java/ru/forma/app/StepCounterAccumulator.java
-          cp native/android/StepCounterWorker.java android/app/src/main/java/ru/forma/app/StepCounterWorker.java
           cp native/android/FlaneuringStore.java android/app/src/main/java/ru/forma/app/FlaneuringStore.java
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
           sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
           sed -i 's/versionCode 1/versionCode 3200/' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "3.2"/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "3.3"/' android/app/build.gradle
 
       - name: Build and sign RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
@@ -121,20 +119,20 @@ jobs:
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$build_tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$key_dir/aligned.apk"
           "$build_tools/apksigner" sign --ks "$key_dir/forma-release.p12" --ks-key-alias forma-release \
-            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v3.2.apk "$key_dir/aligned.apk"
-          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v3.2.apk)
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v3.3.apk "$key_dir/aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v3.3.apk)
           printf '%s\n' "$verification"
           apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
           [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
-          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-rustore-v3.2.apk
-          "$build_tools/aapt" dump badging forma-rustore-v3.2.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.2'"
+          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-rustore-v3.3.apk
+          "$build_tools/aapt" dump badging forma-rustore-v3.3.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.3'"
 
       - name: Upload RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
         uses: actions/upload-artifact@v4
         with:
-          name: forma-rustore-v3.2-${{ env.RUSTORE_VERSION_CODE }}
-          path: forma-rustore-v3.2.apk
+          name: forma-rustore-v3.3-${{ env.RUSTORE_VERSION_CODE }}
+          path: forma-rustore-v3.3.apk
           if-no-files-found: error
 
       - name: Publish stable signed Android download
@@ -186,9 +184,9 @@ jobs:
           ./gradlew assembleDebug bundleDebug
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           python ../scripts/android-health-permissions.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.3.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.2.aab
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.3.aab
 
       - name: Upload workflow artifact
         if: env.RUSTORE_VERSION_CODE == ''
@@ -196,8 +194,8 @@ jobs:
         with:
           name: forma-android-debug-test
           path: |
-            android/app/build/outputs/apk/debug/forma-v3.2.apk
-            android/app/build/outputs/bundle/debug/forma-v3.2.aab
+            android/app/build/outputs/apk/debug/forma-v3.3.apk
+            android/app/build/outputs/bundle/debug/forma-v3.3.aab
 
       # Debug builds use a different key and are not user updates.
       # Keep the old android-current release untouched; only android-signed-current is the supported update channel.

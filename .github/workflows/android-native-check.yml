@@ -59,14 +59,11 @@ jobs:
           sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
           sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
           python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
-          sed -i '/dependencies {/a\    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
+          sed -i '/dependencies {/a\    implementation "com.google.android.gms:play-services-fitness:21.2.0"\n    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
           mkdir -p android/app/src/main/java/ru/forma/app
+          cp native/android/SystemStepsPlugin.java android/app/src/main/java/ru/forma/app/SystemStepsPlugin.java
           cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
           cp native/android/AppUpdateInfoPlugin.java android/app/src/main/java/ru/forma/app/AppUpdateInfoPlugin.java
-          cp native/android/StepCounterPlugin.java android/app/src/main/java/ru/forma/app/StepCounterPlugin.java
-          cp native/android/StepCounterStore.java android/app/src/main/java/ru/forma/app/StepCounterStore.java
-          cp native/android/StepCounterAccumulator.java android/app/src/main/java/ru/forma/app/StepCounterAccumulator.java
-          cp native/android/StepCounterWorker.java android/app/src/main/java/ru/forma/app/StepCounterWorker.java
           cp native/android/FlaneuringStore.java android/app/src/main/java/ru/forma/app/FlaneuringStore.java
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java

@@ -7,7 +7,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
-    registerPlugin(StepCounterPlugin.class);
+    registerPlugin(SystemStepsPlugin.class);
     registerPlugin(FlaneuringPlugin.class);
     registerPlugin(AppUpdateInfoPlugin.class);
     super.onCreate(savedInstanceState);

@@ -54,13 +54,14 @@ export function stepsFreshness(rows,now=new Date()){
 }
 export function stepsStatusText(status,rows,now=new Date()){
   const {latest,stale}=stepsFreshness(rows,now);
-  if(status==='permission')return 'Нет разрешения читать шаги. Разреши доступ в Health Connect.';
+  if(status==='permission')return 'Нет разрешения читать шаги. Нажми «Обновить шаги», чтобы разрешить доступ к системному источнику.';
+  if(status==='offline')return 'Сохранённые шаги доступны. Новые данные отправятся при восстановлении связи.';
   if(status==='error')return 'Не удалось обновить шаги. Сохранённая история остаётся доступной.';
-  if(status==='unavailable')return 'Health Connect недоступен на этом устройстве. Проверь его установку или обновление.';
+  if(status==='unavailable')return 'Системный источник недоступен. Проверь Health Connect или обновление сервисов Google Play. История сохранена.';
   if(status==='web')return 'Обновление шагов выполняется в Android-приложении Forma. Браузер показывает сохранённую историю.';
   if(stale)return latest?`Свежие шаги не поступили. Последний день: ${latest}. Проверь передачу шагов из своего шагомера в Health Connect.`:'Health Connect пока не передал шаги. Проверь разрешения и передачу данных из своего шагомера.';
   const source=rows.find(row=>row.date===latest)?.source;
-  if(source==='android_step_counter')return 'Шаги получены с датчика Android. Данные могут быть неполными; Health Connect имеет приоритет.';
+  if(source==='android_step_counter')return 'Шаги получены из резервного системного источника. Health Connect имеет приоритет.';
   if(source==='manual_verified')return 'Шаги подтверждены вручную. Автоматический импорт не изменяет подтверждённое значение.';
   if(source==='health_connect')return 'Шаги получены из Health Connect. Отсутствие записи за день не означает 0 шагов.';
   return 'Шаги получены. Отсутствие записи за день не означает 0 шагов.';

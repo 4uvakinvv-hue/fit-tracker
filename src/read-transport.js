@@ -74,7 +74,7 @@ export function createReadTransport({webFetch,nativeRequest,isNative=()=>false,o
        if(ALLOWED_HEADERS.has(k.toLowerCase()))headers[k]=value;
      });
      // The native route is allowed only with existing SDK auth, never invent a session.
-     if(!headers.authorization||!headers.apikey)throw error;
+     if(!headers.authorization||!headers.apikey||headers.authorization===('Bearer '+headers.apikey))throw error;
      const options={url:eligible.url.href,method:eligible.method,headers,
        connectTimeout:5000,readTimeout:8500,disableRedirects:true,responseType:'json'};
      if(eligible.method==='POST')options.data=eligible.data;

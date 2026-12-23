@@ -7,7 +7,7 @@ import {feedEventDateLabel} from './feed-date.js';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DesktopNav, DesktopDashboard, DesktopNutrition, DesktopPersonalDetails, useDesktopViewport } from './DesktopWorkspace.jsx';
 const DesktopPlanner=lazy(()=>import('./DesktopPlanner.jsx'));
-import { supabase, getSharedSession } from './supabase.js';
+import { supabase, getSharedSession, requireRemoteSession } from './supabase.js';
 import {createSyncManager,createReadApi,classifySyncError,networkNotice} from './sync-manager.js';
 import {useFeedEvents} from './use-feed-events.js';
 import BrandWordmark from './BrandWordmark.jsx';
@@ -32,7 +32,8 @@ import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { BackgroundGeolocation } from '@capgo/background-geolocation';
 import { Health } from '@capgo/capacitor-health';
-import { StepCounter } from './step-counter.js';
+import { SystemSteps } from './step-counter.js';
+import {readSystemSteps,stepDeadline,queueStepObservations,readPendingSteps,pendingStepUploads,displayStepRows,acknowledgeSteps} from './system-steps.js';
 import { Flaneuring } from './flaneuring.js';
 import { sanitizeGpsPoints } from './gps-protection.js';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -56,7 +57,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 async function sendDiagnosticReport(p_user_id,p_report){
   const {data,error}=await supabase.rpc('forma_report_diagnostics_v1',{p_user_id,p_report});
   return !error&&data===true;
@@ -199,6 +200,13 @@ function streakState(sessions,dailySteps=[],expeditionDays=[],asOfKey=localDateK
   const season=seasonMeta(dateFromKey(asOfKey));
   const dates=ratingActiveDates(sessions,dailySteps,expeditionDays);
   return seriesTimeline(dates,{start:season.start,end:asOfKey});
+}
+function displayedStreakState(sessions,dailySteps=[],expeditionDays=[],asOfKey=localDateKey()){
+  const confirmed=streakState(sessions,dailySteps,expeditionDays,asOfKey);
+  const local=sessions.map(s=>s.pending_sync&&s.pending_rating_eligible===true?{...s,ratingEligible:true}:s);
+  const estimated=streakState(local,dailySteps,expeditionDays,asOfKey);
+  const provisional=estimated.day!==confirmed.day||estimated.isRecovery!==confirmed.isRecovery||estimated.activeToday!==confirmed.activeToday;
+  return {...estimated,provisional};
 }
 function currentStreakLength(sessions,dailySteps=[],expeditionDays=[]){return streakState(sessions,dailySteps,expeditionDays).day;}
 function gpsBonusForSession(s){
@@ -554,6 +562,8 @@ function hookahBonusState(events=[],todayKey=localDateKey()){
 }
 
 function scoreHint(sessions,dailySteps=[],expeditionDays=[]){
+  const preview=displayedStreakState(sessions,dailySteps,expeditionDays);
+  if(preview.provisional)return 'Серия: '+preview.day+' из 6 · ждёт синхронизации';
   const state=streakState(sessions,dailySteps,expeditionDays);
   if(state.isRecovery)return 'Серия закрыта · сегодня восстановление';
   const dates=ratingActiveDates(sessions,dailySteps,expeditionDays);if(!dates.length)return 'Первый активный день даст +5 баллов';
@@ -894,6 +904,7 @@ export default function App(){
   const [authNotice,setAuthNotice]=useState('');
   const [profile,setProfile]=useState(null);
   const [members,setMembers]=useState([]);
+  const [membersKnown,setMembersKnown]=useState(false);
   const [previousTop5,setPreviousTop5]=useState([]);
   const [sessions,setSessions]=useState([]);
   const [schedule,setSchedule]=useState({});
@@ -903,6 +914,7 @@ export default function App(){
   const [gymTemplateError,setGymTemplateError]=useState('');
   const gymTemplateBusy=useRef(false);
   const [dailySteps,setDailySteps]=useState([]);
+  const [pendingSteps,setPendingSteps]=useState([]);
   const [expeditionDays,setExpeditionDays]=useState([]);
   const [isBoss,setIsBoss]=useState(false);
   const [trainerOpen,setTrainerOpen]=useState(false);
@@ -934,7 +946,7 @@ export default function App(){
     const setSession=next=>{
       if(!active)return;
       const oldId=authRef.current?.user?.id,newId=next?.user?.id;
-      if(oldId&&oldId!==newId&&Capacitor.getPlatform()==='android')void StepCounter.clearActiveUser({userId:oldId}).catch(()=>{});
+      if(oldId&&oldId!==newId&&Capacitor.getPlatform()==='android')void SystemSteps.stop({userId:oldId}).catch(()=>{});
       authRef.current=next;
       diagnostics.setContext(newId||null,{...diagnosticDevice(Capacitor.getPlatform(),navigator.userAgent),version:APP_VERSION});
       syncManager.setOwner(newId||null);
@@ -1013,10 +1025,7 @@ export default function App(){
       timer=setTimeout(async()=>{
         if(cancelled)return;
         try{
-          if(navigator.onLine===false)return;
-          const {data,error}=await getSharedSession();
-          const session=data?.session;
-          if(!error&&session?.user?.id===authRef.current?.user?.id)await syncSteps(false,session,{reason:next.getHours()===23?'final-23:55':'hourly'});
+          await syncSteps(false,authRef.current,{reason:next.getHours()===23?'final-23:55':'hourly'});
         }catch(err){
           console.warn('Forma hourly steps refresh failed',err);
         }finally{
@@ -1046,30 +1055,37 @@ export default function App(){
     const id=authSession?.user?.id;
     diagnostics.setContext(id||null,{...diagnosticDevice(Capacitor.getPlatform(),navigator.userAgent),version:APP_VERSION});
     if(!id){
-      setReadyUser(null);setLoading(false);setProfile(null);setMembers([]);setPreviousTop5([]);
-      setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);setExpeditionDays([]);
+      setReadyUser(null);setLoading(false);setProfile(null);setMembers([]);setMembersKnown(false);setPreviousTop5([]);
+      setSessions([]);setSchedule({});setGymTemplates({});setDailySteps([]);setPendingSteps([]);setExpeditionDays([]);
       setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);setPendingCount(0);
       setStepsStatus('loading');setStepsDiagnostics(null);setLoadError('');return;
     }
     syncManager.setOwner(id);sessionRevisionRef.current=null;
     const cached=readSnapshot(localStorage,id),items=queueItems(localStorage,id);
     setProfile(cached?.profile||{id,name:authSession.user.user_metadata?.name||'Пользователь'});
-    setMembers(cached?.members||[]);setPreviousTop5(cached?.previousTop5||[]);setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
+    setMembers(cached?.members||[]);setMembersKnown(Array.isArray(cached?.members));setPreviousTop5(cached?.previousTop5||[]);setIsBoss(false);setAdminNotifications([]);setAdminUnreadCount(0);
     setSessions(overlaySessions(cached?.sessions||[],items,mapSession));
     setSchedule(overlaySchedule(cached?.schedule||{},items));
     setGymTemplates(overlayTemplates(cached?.templates||{},items));
-    setDailySteps(cached?.dailySteps||[]);setExpeditionDays(cached?.expeditionDays||[]);
+    setDailySteps(cached?.dailySteps||[]);setPendingSteps(readPendingSteps(localStorage,id));setExpeditionDays(cached?.expeditionDays||[]);
     setPendingCount(items.length);setSyncProblem('');setLoadError('');setLoading(false);
     setNetworkStatus(navigator.onLine===false?'offline':'checking');
     setStepsStatus(Capacitor.isNativePlatform()?'stale':'web');setReadyUser(id);setBooting(false);
-    let active=true,running=null,lastCoach=0,lastNative=0,wasOffline=navigator.onLine===false,rerun=false,queuedRefresh=null;
+    let active=true,running=null,lastCoach=0,lastNative=0,wasOffline=navigator.onLine===false,authUnavailable=false,rerun=false,queuedRefresh=null;
     function refresh({reconnect=false,launch=false}={}){
       if(!active||authRef.current?.user?.id!==id)return Promise.resolve(false);
-      if(navigator.onLine===false){wasOffline=true;setNetworkStatus('offline');return Promise.resolve(false);}
+      if(navigator.onLine===false){wasOffline=true;setNetworkStatus('offline');if(Capacitor.isNativePlatform())void syncSteps(false,authRef.current,{reason:'offline-resume'});return Promise.resolve(false);}
       if(running){if(reconnect&&wasOffline)rerun=true;return running;}
-      const restored=wasOffline;wasOffline=false;
-      const session=authRef.current;
+      const restored=wasOffline||authUnavailable;wasOffline=false;
       running=(async()=>{
+        let session;
+        try{session=await requireRemoteSession(id);}catch{
+          if(active&&authRef.current?.user?.id===id){authUnavailable=true;setNetworkStatus(navigator.onLine===false?'offline':'auth');if(Capacitor.isNativePlatform()&&(launch||Date.now()-lastNative>=30*60*1000)){lastNative=Date.now();void syncSteps(false,authRef.current,{reason:'auth-unavailable'});}}
+          return false;
+        }
+        if(!active||authRef.current?.user?.id!==id)return false;
+        if(authUnavailable)window.dispatchEvent(new Event('forma:session-recovered'));
+        authUnavailable=false;
         // Upload acknowledged workouts before reading fresh server data. Each
         // operation has its own existing lock; the core load is independently deduplicated.
         await syncGymOutbox(session,{force:restored});
@@ -1194,86 +1210,55 @@ export default function App(){
     if(!Capacitor.isNativePlatform()){setStepsStatus('web');return false;}
     stepsSyncLock.current=true;setStepsSyncing(true);
     try{
-      const end=new Date(),todayKey=localDateKey(end);
-      let nativeSnapshot=null,nativeRows=[],dailyTotals=[],hourlyTotals=[],authorization=null,dayQueryOk=false;
-      if(Capacitor.getPlatform()==='android'){
-        try{
-          let granted=true;
-          if(requestPermission){
-            const permission=await StepCounter.requestPermission();granted=permission?.granted!==false;
-          }
-          if(granted){
-            nativeSnapshot=await StepCounter.readTodaySteps({userId:id});
-            nativeRows=nativeStepRows(nativeSnapshot,end);
-          }
-        }catch(err){if(err?.code!=='permission_required')console.warn('Forma native step counter read failed',err);}
-      }
-      const availability=await Health.isAvailable().catch(()=>({available:false}));
-      if(availability?.available){
-        const authOptions={read:['steps'],write:[],requestHistoryAccess:true};
-        authorization=await Health.checkAuthorization(authOptions).catch(()=>null);
-        const historyCanPrompt=authorization?.historyAccessAvailable===true&&authorization?.historyAccessAuthorized!==true;
-        if(requestPermission&&(!authorization?.readAuthorized?.includes('steps')||historyCanPrompt)){
-          authorization=await Health.requestAuthorization(authOptions).catch(()=>authorization);
-        }
-        if(authorization?.readAuthorized?.includes('steps')){
-          let start=stepsReadStart(end,authorization);
-          if(!fullHistory){const recent=new Date(end);recent.setDate(recent.getDate()-29);recent.setHours(0,0,0,0);if(recent>start)start=recent;}
-          const recentHourlyStart=new Date(end);recentHourlyStart.setDate(recentHourlyStart.getDate()-8);recentHourlyStart.setHours(0,0,0,0);
-          if(recentHourlyStart<start)recentHourlyStart.setTime(start.getTime());
-          const [day,hour]=await Promise.allSettled([
-            Health.queryAggregated({dataType:'steps',startDate:start.toISOString(),endDate:end.toISOString(),bucket:'day',aggregation:'sum'}),
-            Health.queryAggregated({dataType:'steps',startDate:recentHourlyStart.toISOString(),endDate:end.toISOString(),bucket:'hour',aggregation:'sum'})
-          ]);
-          dayQueryOk=day.status==='fulfilled';
-          if(dayQueryOk)dailyTotals=normalizeStepSamples(day.value?.samples,end);
-          if(hour.status==='fulfilled')hourlyTotals=sumStepSamplesByDate(hour.value?.samples,end);
-        }
-      }
+      const end=new Date();
+      const provider=await readSystemSteps({health:Health,recording:Capacitor.getPlatform()==='android'?SystemSteps:null,owner:id,now:end,manual:requestPermission,fullHistory});
       if(!current())return false;
       const snapshot=readSnapshot(localStorage,id);
-      // The core response contains authoritative source metadata. A legacy cached
-      // value with no source requires one fresh read before comparison.
       let stored=Array.isArray(snapshot?.dailySteps)?snapshot.dailySteps:[];
-      if(navigator.onLine===false){
-        setStepsStatus('stale');return false;
-      }
+      // Persist actual observations first, including without connectivity.
+      let pending=queueStepObservations(localStorage,id,provider,stored);
+      setPendingSteps(pending);
+      const visible=displayStepRows(stored,pending);
+      const freshness=stepsFreshness(visible,end);
+      setStepsDiagnostics({native:true,checkedAt:provider.checkedAt,latest:freshness.latest,
+        days:provider.daily.length+provider.fallback.length,history:provider.history,reason,
+        fullHistory,provider:provider.mode,providerReason:provider.reason,pending:pending.length});
+      if(navigator.onLine===false){setStepsStatus('offline');return false;}
+      // Authenticate before any remote operation; offline identity is not a token.
+      let verified;try{verified=await requireRemoteSession(id);}catch{if(current())setStepsStatus('offline');return false;}
+      if(!current())return false;
       if(!snapshot||stored.some(row=>!row.source)){
         const start=addYears(end,-1);
-        const {data,error}=await supabase.from('daily_steps').select('date,steps,source,updated_at')
-          .eq('user_id',id).gte('date',localDateKey(start)).order('date',{ascending:true});
+        const {data,error}=await stepDeadline(()=>supabase.from('daily_steps').select('date,steps,source,updated_at')
+          .eq('user_id',id).gte('date',localDateKey(start)).order('date',{ascending:true}),25000,'step history');
         if(error)throw error;
-        stored=data||[];
         if(!current())return false;
-        patchSnapshot(localStorage,id,()=>({dailySteps:stored}));setDailySteps(stored);
+        stored=data||[];patchSnapshot(localStorage,id,()=>({dailySteps:stored}));setDailySteps(stored);
       }
-      const totals=selectStepRows(dailyTotals,hourlyTotals,nativeRows,stored);
-      const freshness=stepsFreshness(totals,end),checkedAt=new Date().toISOString();
-      const changed=changedStepRows(stored,totals).map(row=>({...row,user_id:id,updated_at:checkedAt}));
-      let resultChanged=0;
+      const changed=pendingStepUploads(pending,stored);
       if(changed.length){
-        // No unverified legacy fallback: the old API rewrites all history and
-        // does not arbitrate a concurrent manual verification or another source.
-        const {data,error}=await supabase.rpc('forma_sync_daily_steps',{p_rows:changed});
+        // RPC accepts legacy fallback label android_step_counter for Google
+        // Recording. It is not the former app-owned accumulator.
+        const {data,error}=await stepDeadline(()=>supabase.rpc('forma_sync_daily_steps',{p_rows:changed.map(r=>({...r,user_id:id}))}),25000,'step upload');
         if(error)throw error;
         if(!current())return false;
-        if(!Array.isArray(data?.rows))throw Error('Missing authoritative step results');
-        resultChanged=Number(data.changed)||0;
+        if(!Array.isArray(data?.rows)||changed.some(r=>!data.rows.some(x=>x.date===r.date)))throw Error('Missing authoritative step results');
         syncManager.invalidate('core',{cancel:true});
         const updates=data.rows;
         const merge=before=>[...new Map([...before,...updates].map(row=>[row.date,row])).values()].sort((a,b)=>a.date.localeCompare(b.date));
-        patchSnapshot(localStorage,id,before=>({dailySteps:merge(before.dailySteps||stored)}));
+        if(!patchSnapshot(localStorage,id,before=>({dailySteps:merge(before.dailySteps||stored)})))throw Error('Local step confirmation not saved');
         setDailySteps(prev=>merge(prev));
-        if(resultChanged)await loadData(true,sessionOverride,{scope:'members',reason:'mutation'});
+        pending=acknowledgeSteps(localStorage,id,changed,updates);
+        setPendingSteps(pending);
+        if(Number(data.changed)>0)void loadData(true,verified,{scope:'members',reason:'mutation'}).catch(()=>{});
       }
+      // Clear observations superseded by authoritative storage, without writes.
+      const latest=readSnapshot(localStorage,id)?.dailySteps||stored;
+      const obsolete=pending.filter(r=>!pendingStepUploads([r],latest).length);
+      if(obsolete.length){pending=acknowledgeSteps(localStorage,id,obsolete,latest);setPendingSteps(pending);}
       if(!current())return false;
-      setStepsDiagnostics({native:true,checkedAt,latest:freshness.latest,from:totals[0]?.date||null,days:totals.length,
-        history:authorization?.historyAccessAuthorized===true,reason,hourlyDays:hourlyTotals.length,fullHistory,
-        directSensor:nativeRows.length>0,directToday:nativeRows.find(row=>row.date===todayKey)?.steps??null,
-        rawCounter:nativeSnapshot?.counter??null});
-      const latest=stepsFreshness([...stored,...totals],end);
-      setStepsStatus(latest.stale?(availability?.available&&!authorization?.readAuthorized?.includes('steps')?'permission':availability?.available?'stale':nativeRows.length?'stale':'unavailable'):'ready');
-      return dayQueryOk&&authorization?.readAuthorized?.includes('steps')===true;
+      setStepsStatus(provider.status==='ready'&&stepsFreshness(displayStepRows(latest,pending),end).stale?'stale':provider.status);
+      return provider.mode==='health_connect'&&provider.status==='ready';
     }catch(err){
       console.warn('Forma steps sync failed',err);
       if(current())setStepsStatus('error');
@@ -1309,6 +1294,8 @@ export default function App(){
   async function loadAuxData(kind,session=authRef.current){
     const id=session?.user?.id;
     if(!id||authRef.current?.user?.id!==id)return false;
+    try{await requireRemoteSession(id);}catch{return false;}
+    if(authRef.current?.user?.id!==id)return false;
     const result=await syncManager.run(kind,async({signal,current})=>{
       const data=await (kind==='archive'?readApi.archive(signal):readApi.templates(id,signal));
       if(!current()||authRef.current?.user?.id!==id)return;
@@ -1331,6 +1318,8 @@ export default function App(){
     const current=()=>authRef.current?.user?.id===id;
     if(!current())return false;
     if(navigator.onLine===false){setNetworkStatus('offline');return false;}
+    try{await requireRemoteSession(id);}catch{if(current())setNetworkStatus(navigator.onLine===false?'offline':'auth');return false;}
+    if(!current())return false;
     const scope=progress.scope||'all';
     const sequence=scope==='all'?++refreshStatusSequence.current:refreshStatusSequence.current;
     const reason=progress.reason||'mutation';
@@ -1389,7 +1378,8 @@ export default function App(){
       const recentActivities=new Map((result.member_latest||[]).map(a=>[a.user_id,a]));
       const previous=new Map(oldMembers.map(m=>[m.id,m]));
       const publicAvatar=path=>path?supabase.storage.from('forma-avatars').getPublicUrl(path).data?.publicUrl:null;
-      const leaderboard=(result.leaderboard||oldMembers).map(member=>{
+      const leaderboardReady=Array.isArray(result.leaderboard)&&!result.errors?.leaderboard;
+      const leaderboard=(leaderboardReady?result.leaderboard:oldMembers).map(member=>{
         const prior=previous.get(member.id)||{},a=recentActivities.get(member.id);
         const gap=a?.activity_date==null?null:daysBetween(a.activity_date,localDateKey());
         const when=gap==null?'':gap===0?'сегодня':gap===1?'вчера':gap>=0?gap+' дн. назад':formatDate(a.activity_date);
@@ -1398,11 +1388,12 @@ export default function App(){
       });
       const me=leaderboard.find(x=>x.id===id);
       const scorePatch={};
-      if(Array.isArray(result.leaderboard))Object.assign(scorePatch,{points:me?.points||0,rank:me?.rank||null,seriesCount:Number(me?.series_count)||0});
+      if(leaderboardReady)Object.assign(scorePatch,{points:me?.points||0,rank:me?.rank||null,seriesCount:Number(me?.series_count)||0});
       if(Array.isArray(result.avatars))Object.assign(scorePatch,{avatar_path:avatarPaths.get(id)||null,avatar_url:publicAvatar(avatarPaths.get(id))});
-      if(Array.isArray(result.leaderboard)||oldMembers.length)setMembers(leaderboard);
+      if(leaderboardReady||oldMembers.length)setMembers(leaderboard);
+      if(leaderboardReady)setMembersKnown(true);
       if(Object.keys(scorePatch).length)setProfile(p=>p?{...p,...scorePatch}:p);
-      patchSnapshot(localStorage,id,latest=>({members:leaderboard,profile:{...(latest.profile||{id}),...scorePatch}}));
+      patchSnapshot(localStorage,id,latest=>({...(leaderboardReady||oldMembers.length?{members:leaderboard}:{}),profile:{...(latest.profile||{id}),...scorePatch}}));
       const errors=Object.values(result.errors||{});
       if(errors.length)throw (result.leaderboard||result.avatars||result.member_latest)?Object.assign(new Error('Часть данных участников не обновилась'),{code:'SYNC_PARTIAL'}):errors[0];
     },{...options,ttlMs:180000});
@@ -1529,9 +1520,8 @@ export default function App(){
     queueBusy.current=true;
     const current=()=>authRef.current?.user?.id===id;
     try{
-      const {data,error}=await getSharedSession();
+      await requireRemoteSession(id);
       if(!current())return false;
-      if(error||data?.session?.user?.id!==id)throw error||Error('session unavailable');
       if(failedOutboxOwner.current===id)diagnostics.markRetry(id);
       const hadExpedition=queueItems(localStorage,id).some(item=>item.expeditionDays?.length);
       const result=await drainOutbox(localStorage,id,{
@@ -1809,7 +1799,7 @@ export default function App(){
     // old identity for background writes while GoTrue clears the revoked session.
     syncManager.setOwner(null);diagnostics.setContext(null);
     setBooting(true);
-    if(Capacitor.getPlatform()==='android')void StepCounter.clearActiveUser({userId:id}).catch(()=>{});
+    if(Capacitor.getPlatform()==='android')void SystemSteps.stop({userId:id}).catch(()=>{});
     try{
       clearDeletedAccountStorage(localStorage,id,{clearAuth:false});
       // GPS queue is now owner-scoped. Preserve other users and legacy unassigned
@@ -1838,7 +1828,7 @@ export default function App(){
     <SeasonalAtmosphere season={season}/>
     {desktop&&<DesktopNav screen={screen} profile={profile} onNavigate={navigate}/>}
     {screen==='planner'&&<Suspense fallback={<main className="sub-screen fd-screen">Загружаем календарь…</main>}><DesktopPlanner key={userId} userId={userId} profile={profile} members={members} schedule={schedule} initialDate={selectedDateKey} onLegacySave={savePlan} onLegacyDelete={deletePlan} onOpenGym={()=>navigate('coach-workout')} onBack={()=>goBack('home')}/></Suspense>}
-    {screen==='home'&&<Home desktop={desktop} userId={userId} updateUnread={appUpdate.notice?.status==='available'&&appUpdate.notice.unread} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={loadPendingGpsSessions().some(item=>!item.ownerId)?'Есть сохранённые GPS-записи старой версии. Подтверди аккаунт для синхронизации.':pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkNotice(networkStatus)||syncProblem} onSyncOffline={()=>{void recoverUnassignedGps().then(()=>syncGymOutbox(authRef.current,{force:true})).then(()=>loadData(true,authRef.current,{reason:'manual'})).catch(()=>setSyncProblem('Не удалось сохранить данные на устройстве.'));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+    {screen==='home'&&<Home desktop={desktop} userId={userId} updateUnread={appUpdate.notice?.status==='available'&&appUpdate.notice.unread} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} visibleSteps={displayStepRows(dailySteps,pendingSteps)} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={loadPendingGpsSessions().some(item=>!item.ownerId)?'Есть сохранённые GPS-записи старой версии. Подтверди аккаунт для синхронизации.':pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkNotice(networkStatus)||syncProblem} onSyncOffline={()=>{const id=authRef.current?.user?.id;if(!id)return;void recoverUnassignedGps().then(async()=>{let verified;try{verified=await requireRemoteSession(id);}catch{setNetworkStatus(navigator.onLine===false?'offline':'auth');if(Capacitor.isNativePlatform())void syncSteps(false,authRef.current,{reason:'manual-offline'});return;}await syncGymOutbox(verified,{force:true});await loadData(true,verified,{reason:'manual'});window.dispatchEvent(new Event('forma:session-recovered'));if(Capacitor.isNativePlatform())void syncSteps(false,verified,{reason:'manual-reconnect'});}).catch(()=>setSyncProblem('Не удалось обновить данные. Локальная копия сохранена.'));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges desktop={desktop} members={members} key={userId} userId={userId} today={programToday}
@@ -1851,9 +1841,9 @@ export default function App(){
       {!program.loading&&<button type="button" className="secondary-dark" onClick={()=>program.reload()}>Повторить загрузку</button>}</main>}
     {screen==='history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession}/>}
     {screen.startsWith('history-')&&screen!=='steps-history'&&<History sessions={numberedSessions} onDelete={deleteSession} onUpdate={updateSession} onRepeat={repeatGymSession} filterType={screen.slice(8)}/>}
-    {screen==='steps-history'&&<StepsHistoryV17 dailySteps={dailySteps} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
+    {screen==='steps-history'&&<StepsHistoryV17 dailySteps={displayStepRows(dailySteps,pendingSteps)} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} diagnostics={stepsDiagnostics} onSync={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onSettings={()=>Health.openHealthConnectSettings().catch(()=>setStepsStatus('error'))} onBack={()=>goBack('home')}/>}
     {screen==='stats'&&<StatisticsV17 desktop={desktop} userId={userId} onProfile={()=>navigate('profile')} sessions={numberedSessions} dailySteps={dailySteps} profile={profile} memberCount={members.length} onOpenMembers={()=>navigate('members')} onOpenHistory={type=>navigate('history-'+type)} onOpenSteps={()=>navigate('steps-history')}/>}
-    {screen==='members'&&<MembersV17 members={members} profile={profile} previousTop5={previousTop5}/>}
+    {screen==='members'&&<MembersV17 members={members} membersKnown={membersKnown} networkStatus={networkStatus} profile={profile} previousTop5={previousTop5}/>}
     {screen==='feed'&&<FeedScreen key={userId} userId={userId} appUpdate={appUpdate}/>}
     {screen==='add-training'&&<AddTraining dateKey={draftDateKey} setDateKey={setDraftDateKey} onProposal={sendProposal} onBack={()=>goBack('home')} onChoose={chooseType} favoriteIds={favoriteIds} onFavorite={toggleFavorite}/>}
     {screen==='gym'&&<GymTraining userId={authSession.user.id} onTrainerWorkout={()=>navigate('coach-workout')} onApplySplit={days=>requestTemplateChange(monthlyTemplates(todayMoscow(),days))} sessions={numberedSessions} gymTemplates={gymTemplates} onSaveTemplate={saveTemplate} onBack={()=>goBack('add-training')} onHistory={()=>navigate('gym-history')} onSave={saveSession} onTrainerRequest={requestTrainer}/>}
@@ -1894,7 +1884,7 @@ function BottomNav({screen,onNavigate}){
   </nav>;
 }
 
-function Home({desktop,userId,updateUnread,onNavigate,onOpenProfile,schedule,sessions,profile,dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
+function Home({desktop,userId,updateUnread,onNavigate,onOpenProfile,schedule,sessions,profile,dailySteps,visibleSteps=dailySteps,expeditionDays,saveNotice,syncNotice,onSyncOffline,isBoss,adminNotifications,adminUnreadCount,adminWebPushActive,onToggleAdminWebPush,onTrainer,onMarkNotificationsRead,stepsStatus,stepsSyncing,onEnableSteps,onOpenSteps,onOpenFeed,selectedDateKey,setSelectedDateKey,onSavePlan,onDeletePlan,onProposal,onOpenWorkout,favoriteIds,onOpenFavorite,programDay,onOpenProgram}){
   const [pointsOpen,setPointsOpen]=useState(false);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [calendarOpen,setCalendarOpen]=useState(false);
@@ -1919,19 +1909,19 @@ function Home({desktop,userId,updateUnread,onNavigate,onOpenProfile,schedule,ses
   const todayKey=localDateKey();
   const season=seasonMeta();
   const seasonProgress=Math.max(0,Math.min(100,(season.day/season.total)*100));
-  const streakInfo=streakState(sessions,dailySteps,expeditionDays);
+  const streakInfo=displayedStreakState(sessions,dailySteps,expeditionDays);
   const streak=streakInfo.day;
   const monthWorkouts=sessions.filter(s=>isQualifyingSession(s)&&s.date.slice(0,7)===todayKey.slice(0,7)).length;
-  const stepHistory=[...(dailySteps||[])].filter(x=>x.date<=todayKey).sort((a,b)=>b.date.localeCompare(a.date));
+  const stepHistory=[...(visibleSteps||[])].filter(x=>x.date<=todayKey).sort((a,b)=>b.date.localeCompare(a.date));
   const stepAverageSource=stepHistory.length>=30?stepHistory.slice(0,30):stepHistory;
   const averageSteps30=stepAverageSource.length?Math.round(stepAverageSource.reduce((sum,x)=>sum+Number(x.steps||0),0)/stepAverageSource.length):0;
 
   return <main className="main-screen home-no-scroll">
-    {desktop?<DesktopDashboard userId={userId} profile={profile} schedule={schedule} sessions={sessions} dailySteps={dailySteps} today={todayKey} monthWorkouts={monthWorkouts} streak={streak} season={season} programDay={programDay} onNavigate={onNavigate} onOpenWorkout={onOpenWorkout} onOpenPlan={date=>{setSelectedDateKey(date);onNavigate('planner');}} onPoints={()=>setPointsOpen(true)} onOpenSteps={onOpenSteps} onOpenFeed={onOpenFeed} onTrainer={onTrainer} notificationControl={<><FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'} updateUnread={updateUnread}/>{isBoss&&<button type="button" className="admin-bell" aria-label="Личные уведомления" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}}><BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}</button>}</>} favoriteActions={ACTIVITIES.filter(a=>favoriteIds.includes(a.id)).map(a=>({...a,open:()=>onOpenFavorite(a.id)}))} syncNotice={syncNotice} onSyncOffline={onSyncOffline} saveNotice={saveNotice}/>:<>
+    {desktop?<DesktopDashboard userId={userId} profile={profile} schedule={schedule} sessions={sessions} dailySteps={dailySteps} today={todayKey} monthWorkouts={monthWorkouts} streak={streak} streakProvisional={streakInfo.provisional} season={season} programDay={programDay} onNavigate={onNavigate} onOpenWorkout={onOpenWorkout} onOpenPlan={date=>{setSelectedDateKey(date);onNavigate('planner');}} onPoints={()=>setPointsOpen(true)} onOpenSteps={onOpenSteps} onOpenFeed={onOpenFeed} onTrainer={onTrainer} notificationControl={<><FeedBell userId={userId} onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'} updateUnread={updateUnread}/>{isBoss&&<button type="button" className="admin-bell" aria-label="Личные уведомления" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}}><BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}</button>}</>} favoriteActions={ACTIVITIES.filter(a=>favoriteIds.includes(a.id)).map(a=>({...a,open:()=>onOpenFavorite(a.id)}))} syncNotice={syncNotice} onSyncOffline={onSyncOffline} saveNotice={saveNotice}/>:<>
     <header className="topbar home-topbar">
       <div className="home-notification-actions home-notifications-wide">
         <Brand compact/>
-        <FeedBell onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'} updateUnread={updateUnread}/>
+        <FeedBell userId={userId} onOpen={onOpenFeed} icon={isBoss?'▤':'🔔'} updateUnread={updateUnread}/>
         {isBoss&&<button type="button" className="admin-bell" onClick={async()=>{setNotificationsOpen(true);try{await onMarkNotificationsRead();}catch{}}} aria-label="Личные уведомления">
           <BellGlyph/>{unreadNotifications>0&&<b>{unreadNotifications}</b>}
         </button>}
@@ -1984,13 +1974,11 @@ function Home({desktop,userId,updateUnread,onNavigate,onOpenProfile,schedule,ses
       >
         <span className="steps-foot">👣</span>
         <span>
-          <strong>{['ready','web'].includes(stepsStatus)
-            ?(dailySteps.find(x=>x.date===localDateKey())?.steps?.toLocaleString('ru-RU')??'Нет данных')
-            :stepsSyncing?'Синхронизация…':stepsStatus==='stale'?'Нет свежих данных':'Шаги за сегодня'}</strong>
+          <strong>{visibleSteps.find(x=>x.date===localDateKey())?.steps?.toLocaleString('ru-RU')??(stepsSyncing?'Синхронизация…':'Нет данных')}</strong>
           <small>{
-            stepsStatus==='ready'?(dailySteps.find(x=>x.date===localDateKey())?.source==='android_step_counter'?'датчик Android':dailySteps.find(x=>x.date===localDateKey())?.source==='manual_verified'?'проверенные данные':'системные шаги')
+            visibleSteps.find(x=>x.date===localDateKey())?.pending_sync?'локально · ждёт синхронизации':stepsStatus==='ready'?(visibleSteps.find(x=>x.date===localDateKey())?.source==='android_step_counter'?'резервный системный источник':visibleSteps.find(x=>x.date===localDateKey())?.source==='manual_verified'?'проверенные данные':'системные шаги')
             :stepsStatus==='web'?'история из Android-приложения'
-            :stepsStatus==='stale'?'проверить источник шагов'
+            :stepsStatus==='offline'?'сохранённые данные · нет связи':stepsStatus==='stale'?'проверить источник шагов'
             :stepsStatus==='unavailable'?'Нет системного источника шагов'
             :'Подключить автоматический шагомер'
           }</small>
@@ -2060,10 +2048,10 @@ function Home({desktop,userId,updateUnread,onNavigate,onOpenProfile,schedule,ses
 
 function StreakStrip({streak=0,state=null}){
   if(state?.isRecovery){
-    return <section className="streak-recovery-card"><small>{state.closedSeries?'СЕРИЯ №'+state.closedSeries+' ЗАКРЫТА':'СЕРИЯ ЗАКРЫТА'}</small><strong>Отличная работа.</strong><p>Сегодня — восстановление. Отдыхай.</p></section>;
+    return <section className="streak-recovery-card"><small>{state.closedSeries?'СЕРИЯ №'+state.closedSeries+' ЗАКРЫТА':'СЕРИЯ ЗАКРЫТА'}{state.provisional?' · ждёт синхронизации':''}</small><strong>Отличная работа.</strong><p>Сегодня — восстановление. Отдыхай.</p></section>;
   }
   const filled=Math.min(Math.max(Number(streak)||0,0),6);
-  return <section className="streak-strip"><div className="streak-caption"><strong>Серия</strong><span>{streak?(state?.activeToday?streak+' из 6':'Сегодня день '+Math.min(streak+1,6)+' из 6'):'начни сегодня'}</span></div><div className="streak-dots">{[0,1,2,3,4,5].map(i=><div className="streak-step" key={i}><span className={i<filled?'filled':''}>{i<filled?'✓':''}</span><small>{i===0?'старт':'+'+i}</small></div>)}</div></section>;
+  return <section className="streak-strip"><div className="streak-caption"><strong>Серия</strong><span>{state?.provisional?streak+' из 6 · ждёт синхронизации':streak?(state?.activeToday?streak+' из 6':'Сегодня день '+Math.min(streak+1,6)+' из 6'):'начни сегодня'}</span></div><div className="streak-dots">{[0,1,2,3,4,5].map(i=><div className="streak-step" key={i}><span className={i<filled?'filled':''}>{i<filled?'✓':''}</span><small>{i===0?'старт':'+'+i}</small></div>)}</div></section>;
 }
 function WhyScreen({onBack}){
   return <main className="sub-screen why-screen">
@@ -3330,15 +3318,15 @@ function StepsHistoryV17({dailySteps,stepsStatus,stepsSyncing,diagnostics,onSync
       <p>{stepsStatusText(stepsStatus,dailySteps)}</p>
       {diagnostics?.checkedAt&&<small>Проверка: {new Date(diagnostics.checkedAt).toLocaleString('ru-RU')} · получено дней: {diagnostics.days}</small>}
       {diagnostics?.latest&&<small>Последний день источника: {formatDate(diagnostics.latest,{day:'numeric',month:'long'})}</small>}
-      {diagnostics?.directToday!=null&&<small>Системный датчик Android: {Number(diagnostics.directToday).toLocaleString('ru-RU')} шагов · резервный источник</small>}
-      {stepsStatus!=='web'&&<small>Health Connect — приоритетный источник; Android — резервный. Автообновление каждый час в :55</small>}
+      {diagnostics?.provider&&<small>Источник: {diagnostics.provider==='health_connect'?'Health Connect':diagnostics.provider==='google_recording'?'Системная запись Google':'не найден'}</small>}
+      {stepsStatus!=='web'&&<small>Health Connect — основной источник; системная запись Google — резервный. Данные не суммируются. Автообновление каждый час в :55</small>}
       {stepsStatus!=='web'&&<div><button className="secondary-button" onClick={onSync} disabled={stepsSyncing}>{stepsSyncing?'Полностью обновляем…':'Обновить шаги'}</button><button className="secondary-button" onClick={onSettings}>Health Connect</button></div>}
       <details><summary>Если шаги есть в шагомере, но здесь их нет</summary><p>В Health Connect открой «Данные и доступ» → «Активность» → «Шаги» и проверь нужный день. Если записей нет, включи передачу шагов в приложении-источнике, если оно её поддерживает. Для Forma разреши чтение шагов. После этого вернись в Forma: синхронизация запускается при открытии приложения.</p></details>
     </section>
     {!rows.length&&<div className="empty-state">История шагов пока пуста.</div>}
     <div className="steps-history-list-v17">{rows.map(row=>{
-      const active=Number(row.steps||0)>=15000;
-      return <article key={row.date} className={active?'active-day':''}><div><strong>{formatDate(row.date,{day:'numeric',month:'long',year:'numeric'})}</strong><small>{active?'✓ активный день · 15 000+':''}</small></div><b>{Number(row.steps||0).toLocaleString('ru-RU')}</b></article>;
+      const active=!row.pending_sync&&Number(row.steps||0)>=15000;
+      return <article key={row.date} className={active?'active-day':''}><div><strong>{formatDate(row.date,{day:'numeric',month:'long',year:'numeric'})}</strong><small>{row.pending_sync?'Ждёт синхронизации':active?'✓ активный день · 15 000+':''}</small></div><b>{Number(row.steps||0).toLocaleString('ru-RU')}</b></article>;
     })}</div>
   </main>;
 }
@@ -3447,7 +3435,7 @@ function StatisticsV17({desktop,userId,onProfile,sessions,dailySteps,profile,mem
   </main>;
 }
 
-function MembersV17({members,profile,previousTop5}){
+function MembersV17({members,membersKnown,networkStatus,profile,previousTop5}){
   const season=seasonMeta();
   const leaderboardRef=useRef(null);
   const [openId,setOpenId]=useState(null);
@@ -3477,10 +3465,10 @@ function MembersV17({members,profile,previousTop5}){
   }
 
   return <main className="tab-screen members-screen members-v17">
-    <div className="members-head"><div><p className="eyebrow-dark">Рейтинг</p><h1>Участники</h1></div><strong>{members.length}</strong></div>
+    <div className="members-head"><div><p className="eyebrow-dark">Рейтинг</p><h1>Участники</h1></div><strong>{membersKnown?members.length:'—'}</strong></div>
     <section className="season-card"><strong>Сезон {season.name}</strong><span>День {season.day} из {season.total}</span></section>
-    <p className="members-caption">Нажми на участника, чтобы увидеть его последние 10 начислений баллов.</p>
-    <div className="leaderboard-scroll" ref={leaderboardRef}><div className="leaderboard">{!visibleMembers.length&&<div className="empty-state compact-empty">Участников с ненулевым рейтингом пока нет.</div>}{visibleMembers.map(m=><div className="leader-item-v17" key={m.id}>
+    <p className="members-caption">{networkStatus==='online'?'Нажми на участника, чтобы увидеть его последние 10 начислений баллов.':membersKnown?'Последние сохранённые данные рейтинга.':'Рейтинг ещё не загружен. Подожди восстановления соединения.'}</p>
+    <div className="leaderboard-scroll" ref={leaderboardRef}><div className="leaderboard">{!visibleMembers.length&&<div className="empty-state compact-empty">{membersKnown?'Участников с ненулевым рейтингом пока нет.':'Нет сохранённых данных участников.'}</div>}{visibleMembers.map(m=><div className="leader-item-v17" key={m.id}>
       <button type="button" className={'leader-row '+(m.id===profile?.id?'me':'')} onClick={()=>toggle(m)}>
         <span className="rank-place">{m.rank}</span><ProfileAvatar person={m} className="member-avatar"/><div><strong>{m.name}{m.id===profile?.id?' · вы':''}</strong><small>{m.rank===1?'Лидер сезона':'Место №'+m.rank}</small><em>Серий: {Number(m.series_count)||0}</em></div><b>★ {m.points||0}</b><i>{openId===m.id?'⌃':'⌄'}</i>
       </button>
@@ -3491,19 +3479,35 @@ function MembersV17({members,profile,previousTop5}){
   </main>;
 }
 
-function FeedBell({onOpen,icon='🔔',updateUnread=false}){
+const unreadRequests=new Map();
+async function fetchUnread(owner){
+  if(unreadRequests.has(owner))return unreadRequests.get(owner);
+  const pending=(async()=>{
+    await requireRemoteSession(owner);
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+    try{
+      const {data,error}=await supabase.rpc('feed_unread_count').abortSignal(controller.signal);
+      if(error)throw error;
+      return Number(data)||0;
+    }finally{clearTimeout(timer);}
+  })().finally(()=>{if(unreadRequests.get(owner)===pending)unreadRequests.delete(owner);});
+  unreadRequests.set(owner,pending);
+  return pending;
+}
+function FeedBell({userId,onOpen,icon='🔔',updateUnread=false}){
   const [count,setCount]=useState(0);
   useEffect(()=>{
+    setCount(0);
     let active=true,busy=false;
     const load=async()=>{if(!active||busy||navigator.onLine===false)return;busy=true;try{
-      const {data,error}=await supabase.rpc('feed_unread_count');if(active&&!error)setCount(Number(data)||0);
+      const data=await fetchUnread(userId);if(active)setCount(data);
     }catch{}finally{busy=false;}};
     void load();
     const channel=supabase.channel('forma-feed-bell').on('postgres_changes',{event:'INSERT',schema:'public',table:'feed_events'},load).subscribe();
     const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void load();},30000);
-    window.addEventListener('online',load);
-    return()=>{active=false;clearInterval(timer);window.removeEventListener('online',load);supabase.removeChannel(channel);};
-  },[]);
+    window.addEventListener('online',load);window.addEventListener('forma:session-recovered',load);
+    return()=>{active=false;clearInterval(timer);window.removeEventListener('online',load);window.removeEventListener('forma:session-recovered',load);supabase.removeChannel(channel);};
+  },[userId]);
   const unread=count+(updateUnread?1:0);
   return <button className="feed-bell" onClick={onOpen} aria-label="Лента"><span>{icon}</span>{unread>0&&<b>{unread>99?'99+':unread}</b>}</button>;
 }
@@ -3544,8 +3548,9 @@ function FeedScreen({userId,appUpdate}){
       {(!notice||['unknown','invalid','unknown-installed'].includes(notice.status))&&<p>Пока нет подтверждённой информации об обновлении.</p>}
     </section>}
     <div className="feed-list">
+      {status==='cached'&&<small role="status">Последние сохранённые события</small>}
       {status==='loading'&&!events.length&&<div className="empty-state" role="status">Загружаем ленту…</div>}
-      {status==='error'&&<div className="empty-state"><p role="status">Не удалось обновить ленту.</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}
+      {status==='error'&&<div className="empty-state"><p role="status">{events.length?'Показаны последние сохранённые события. Не удалось обновить ленту.':'Не удалось обновить ленту.'}</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}
       {status==='ready'&&!events.length&&<div className="empty-state">В ленте пока тихо.</div>}
       {events.map(e=><FeedEventCard key={e.id} event={e}/>)}
     </div>

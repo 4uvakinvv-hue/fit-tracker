@@ -15,6 +15,9 @@ await build({entryPoints:['src/GymTraining.jsx','src/TrainerWorkout.jsx'],outdir
 const {default:Gym}=await import(pathToFileURL(process.cwd()+'/.gym-test-build/GymTraining.mjs'));
 const {default:Coach}=await import(pathToFileURL(process.cwd()+'/.gym-test-build/TrainerWorkout.mjs'));
 const {supabase}=await import('../src/supabase.js');
+// The protected-transport fixture must present a synthetic JWT; no network or real account.
+const originalGetSession=supabase.auth.getSession.bind(supabase.auth);
+supabase.auth.getSession=async()=>({data:{session:{user:{id:'fixture'},access_token:'eyJmock.eyJfixture.signature',expires_at:Math.floor(Date.now()/1000)+3600}},error:null});
 const click=async el=>React.act(async()=>el.dispatchEvent(new MouseEvent('click',{bubbles:true})));
 async function input(el,value){await React.act(async()=>{const proto=el.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));});}
 const button=text=>[...document.querySelectorAll('button')].find(x=>x.textContent.includes(text));
@@ -171,7 +174,7 @@ test('manual exercise technique opens in place without changing accessible resul
  assert.equal(document.querySelector('input[aria-label="Жим штанги лёжа: вес"]').value,'50');
  await unmount();
 });
-test.after(async()=>{supabase.auth.stopAutoRefresh();supabase.auth.broadcastChannel?.close();await rm('.gym-test-build',{recursive:true,force:true});dom.window.close();});
+test.after(async()=>{supabase.auth.getSession=originalGetSession;await supabase.auth.stopAutoRefresh();supabase.auth.broadcastChannel?.close();await rm('.gym-test-build',{recursive:true,force:true});dom.window.close();});
 
 test('coach shows a newer assignment alongside an unfinished draft and bypasses a completed pointer',async()=>{
  localStorage.clear();

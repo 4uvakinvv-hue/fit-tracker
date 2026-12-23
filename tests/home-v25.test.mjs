@@ -7,7 +7,7 @@ test('home bell has independent header area, nav labels, monthly activity and to
  assert.match(app,/home-notifications-wide/);assert.match(app,/aria-label="Личные уведомления"/);
  assert.match(app,/home-month-workouts/);assert.match(app,/Тренировки за месяц/);
  assert.match(app,/className="nav-label"/);assert.match(css,/\.bottom-nav\.six \.nav-label/);
- assert.match(app,/Участники<\/h1><\/div><strong>\{members\.length\}/);
+ assert.match(app,/Участники<\/h1><\/div><strong>\{membersKnown\?members\.length:/);
  assert.match(app,/visibleMembers\.map/);
 });
 test('splash uses approved icon and real progress, not the old baked-in branding',()=>{
