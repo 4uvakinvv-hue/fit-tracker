@@ -76,3 +76,4 @@ jobs:
           ./gradlew assembleDebug
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           python ../scripts/android-health-permissions.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk
+          python ../scripts/android-direct-updates.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk store

@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: ["test/forma-3.3-system-steps"]
+    branches: ["test/forma-3.4-direct-update"]
   workflow_dispatch:
     inputs:
       rustore_version_code:
@@ -32,7 +32,7 @@ jobs:
       matrix:
         channel: [rustore]
     env:
-      RUSTORE_VERSION_CODE: '3301'
+      RUSTORE_VERSION_CODE: '3401'
     steps:
       - uses: actions/checkout@v4
 
@@ -82,8 +82,8 @@ jobs:
           cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
           cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
           sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
-          sed -i 's/versionCode 1/versionCode 3200/' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "3.3"/' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 3301/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "3.4"/' android/app/build.gradle
 
       - name: Build and sign RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
@@ -119,20 +119,21 @@ jobs:
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$build_tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$key_dir/aligned.apk"
           "$build_tools/apksigner" sign --ks "$key_dir/forma-release.p12" --ks-key-alias forma-release \
-            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v3.3.apk "$key_dir/aligned.apk"
-          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v3.3.apk)
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-rustore-v3.4.apk "$key_dir/aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs forma-rustore-v3.4.apk)
           printf '%s\n' "$verification"
           apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
           [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
-          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-rustore-v3.3.apk
-          "$build_tools/aapt" dump badging forma-rustore-v3.3.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.3'"
+          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-rustore-v3.4.apk
+          python scripts/android-direct-updates.py verify "$build_tools/aapt" forma-rustore-v3.4.apk store
+          "$build_tools/aapt" dump badging forma-rustore-v3.4.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.4'"
 
       - name: Upload RuStore APK
         if: env.RUSTORE_VERSION_CODE != ''
         uses: actions/upload-artifact@v4
         with:
-          name: forma-rustore-v3.3-${{ env.RUSTORE_VERSION_CODE }}
-          path: forma-rustore-v3.3.apk
+          name: forma-rustore-v3.4-${{ env.RUSTORE_VERSION_CODE }}
+          path: forma-rustore-v3.4.apk
           if-no-files-found: error
 
       - name: Publish stable signed Android download
@@ -184,9 +185,10 @@ jobs:
           ./gradlew assembleDebug bundleDebug
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           python ../scripts/android-health-permissions.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.3.apk
+          python ../scripts/android-direct-updates.py verify "$build_tools/aapt" app/build/outputs/apk/debug/app-debug.apk store
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.4.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.3.aab
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.4.aab
 
       - name: Upload workflow artifact
         if: env.RUSTORE_VERSION_CODE == ''
@@ -194,8 +196,8 @@ jobs:
         with:
           name: forma-android-debug-test
           path: |
-            android/app/build/outputs/apk/debug/forma-v3.3.apk
-            android/app/build/outputs/bundle/debug/forma-v3.3.aab
+            android/app/build/outputs/apk/debug/forma-v3.4.apk
+            android/app/build/outputs/bundle/debug/forma-v3.4.aab
 
       # Debug builds use a different key and are not user updates.
       # Keep the old android-current release untouched; only android-signed-current is the supported update channel.

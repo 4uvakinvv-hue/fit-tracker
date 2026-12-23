@@ -1,4 +1,5 @@
 import SeasonalAtmosphere from './SeasonalAtmosphere.jsx';
+import DirectUpdatePanel from './DirectUpdatePanel.jsx';
 import {useAppUpdate} from './use-app-update.js';
 import AdminDiagnostics from './AdminDiagnostics.jsx';
 import {diagnostics,diagnosticDevice} from './diagnostics.js';
@@ -57,7 +58,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '3.3';
+const APP_VERSION = '3.4';
 async function sendDiagnosticReport(p_user_id,p_report){
   const {data,error}=await supabase.rpc('forma_report_diagnostics_v1',{p_user_id,p_report});
   return !error&&data===true;
@@ -2215,6 +2216,7 @@ function AboutScreen({onGuide,appUpdate}){
       </div>}
     </section>
 
+    <DirectUpdatePanel screen="about"/>
     <section className="about-concept-hero glass-card">
       <BrandWordmark as="h2" className="about-wordmark"/>
       <p>Стань человеком, которым обещал себе стать.</p>
@@ -3547,6 +3549,7 @@ function FeedScreen({userId,appUpdate}){
       {notice?.status==='current'&&<p>Установлена актуальная версия.</p>}
       {(!notice||['unknown','invalid','unknown-installed'].includes(notice.status))&&<p>Пока нет подтверждённой информации об обновлении.</p>}
     </section>}
+    <DirectUpdatePanel screen="feed"/>
     <div className="feed-list">
       {status==='cached'&&<small role="status">Последние сохранённые события</small>}
       {status==='loading'&&!events.length&&<div className="empty-state" role="status">Загружаем ленту…</div>}
