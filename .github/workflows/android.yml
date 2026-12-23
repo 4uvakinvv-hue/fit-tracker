@@ -1,37 +1,17 @@
-name: Build Android APK
+name: FORMA 3.1 private installation build
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      rustore_version_code:
-        description: "RuStore versionCode, verified higher than the last submitted build (empty = test debug artifact)"
-        required: false
-        type: string
-      publish_signed:
-        description: "Publish the verified signed download (main only, after owner approval)"
-        required: false
-        type: boolean
-        default: false
+    branches: ["test/forma-3.1-signed"]
 
 permissions:
-  contents: write
-
-concurrency:
-  group: forma-android-${{ github.ref }}-${{ github.event_name }}-${{ inputs.rustore_version_code || 'default' }}
-  cancel-in-progress: true
+  contents: read
 
 jobs:
   android:
-    name: ${{ matrix.channel == 'rustore' && 'Signed RuStore APK' || 'Debug test artifact (not published)' }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        channel: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.rustore_version_code != '' && '["rustore"]' || '["github"]') }}
     env:
-      RUSTORE_VERSION_CODE: ${{ matrix.channel == 'rustore' && inputs.rustore_version_code || '' }}
+      RUSTORE_VERSION_CODE: '3101'
     steps:
       - uses: actions/checkout@v4
 
@@ -133,65 +113,3 @@ jobs:
           path: forma-rustore-v3.1.apk
           if-no-files-found: error
 
-      - name: Publish stable signed Android download
-        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_signed == true && env.RUSTORE_VERSION_CODE != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cp forma-rustore-v3.1.apk forma-android.apk
-          previous_dir=$(mktemp -d)
-          trap 'rm -rf "$previous_dir"' EXIT
-          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-          if gh release view android-signed-current >/dev/null 2>&1; then
-            gh release download android-signed-current --pattern forma-android.apk --dir "$previous_dir"
-            previous_cert=$("$build_tools/apksigner" verify --print-certs "$previous_dir/forma-android.apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
-            next_cert=$("$build_tools/apksigner" verify --print-certs forma-android.apk | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
-            [[ -n "$previous_cert" && "$previous_cert" == "$next_cert" ]] || { echo '::error::Signed channel certificate mismatch'; exit 1; }
-            "$build_tools/aapt" dump badging "$previous_dir/forma-android.apk" | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app'"
-            previous_code=$("$build_tools/aapt" dump badging "$previous_dir/forma-android.apk" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
-            [[ "$previous_code" =~ ^[0-9]+$ ]] && (( RUSTORE_VERSION_CODE > previous_code )) || { echo '::error::Signed channel version downgrade'; exit 1; }
-            gh release upload android-signed-current forma-android.apk --clobber
-          else
-            gh release create android-signed-current forma-android.apk --title 'FORMA Android — подписанная актуальная версия' --notes 'Стабильный канал с подписью RuStore. Сборки с другой подписью не обновляются поверх этой версии.' --prerelease
-          fi
-          # Never announce a release until the actual stable APK is re-downloaded and verified.
-          mkdir -p "$previous_dir/confirmed"
-          gh release download android-signed-current --pattern forma-android.apk --dir "$previous_dir/confirmed"
-          cmp forma-android.apk "$previous_dir/confirmed/forma-android.apk"
-          signer=$("$build_tools/apksigner" verify --print-certs "$previous_dir/confirmed/forma-android.apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
-          [[ "$signer" =~ ^[[:xdigit:]]{64}$ ]] || exit 1
-          export SIGNER_DIGEST="$signer" APK_DIGEST="$(sha256sum forma-android.apk | cut -d ' ' -f1)"
-          python - <<'PY_RELEASE'
-          import json, os, datetime
-          version=json.load(open('package.json'))['version']
-          manifest={'versionName':version,'versionCode':int(os.environ['RUSTORE_VERSION_CODE']),
-                    'packageId':'ru.forma.app','signerSha256':os.environ['SIGNER_DIGEST'],
-                    'apkSha256':os.environ['APK_DIGEST'],
-                    'apkUrl':'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk',
-                    'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')}
-          with open('forma-update.json','w',encoding='utf-8') as f:json.dump(manifest,f,indent=2)
-          PY_RELEASE
-          gh release upload android-signed-current forma-update.json --clobber
-
-      - name: Build APK
-        if: env.RUSTORE_VERSION_CODE == ''
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug bundleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-v3.1.apk
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/forma-android.apk
-          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/forma-v3.1.aab
-
-      - name: Upload workflow artifact
-        if: env.RUSTORE_VERSION_CODE == ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: forma-android-debug-test
-          path: |
-            android/app/build/outputs/apk/debug/forma-v3.1.apk
-            android/app/build/outputs/bundle/debug/forma-v3.1.aab
-
-      # Debug builds use a different key and are not user updates.
-      # Keep the old android-current release untouched; only android-signed-current is the supported update channel.
