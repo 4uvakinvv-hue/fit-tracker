@@ -11,7 +11,7 @@ export function classifySyncError(error,online=true){
  return 'partial';
 }
 export function networkNotice(status){
- return {offline:'Нет интернета · локальные данные',server:'Сервер недоступен · локальные данные',auth:'Не удалось подтвердить сессию · локальные данные',partial:'Часть данных не обновилась · локальная копия'}[status]||'';
+ return {offline:'Нет интернета · локальные данные',server:'Не удалось получить ответ базы · локальные данные',auth:'Не удалось подтвердить сессию · локальные данные',partial:'Часть данных не обновилась · локальная копия'}[status]||'';
 }
 // Individual timeout/abort, not a race over an entire package. A slow optional request
 // cannot discard a successful core read. Abort on account switching or navigation cleanup.
@@ -90,7 +90,7 @@ export function createSessionReader(auth){
 // server is still installed. Once detected, do not probe missing RPC on every poll.
 export function createReadApi(client){
  const missing=new Set();
- const read=(query,signal)=>boundedRead(s=>query().abortSignal(s),{signal});
+ const read=(query,signal)=>boundedRead(s=>query().abortSignal(s),{signal,timeoutMs:25000});
  async function grouped(name,args,fallback,signal){
   if(!missing.has(name)){
    try{return await read(()=>client.rpc(name,args),signal);}

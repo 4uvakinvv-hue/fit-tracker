@@ -56,7 +56,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.2';
 async function sendDiagnosticReport(p_user_id,p_report){
   const {data,error}=await supabase.rpc('forma_report_diagnostics_v1',{p_user_id,p_report});
   return !error&&data===true;
@@ -1408,6 +1408,7 @@ export default function App(){
     },{...options,ttlMs:180000});
     const [mainResult,memberResult]=await Promise.all([core,members]);
     if(!current()||mainResult.cancelled||memberResult.cancelled)return false;
+    void diagnostics.flush(id,sendDiagnosticReport);
     if(sequence!==refreshStatusSequence.current)return scope==='members'?memberResult.ok:mainResult.ok;
     if(navigator.onLine===false){setNetworkStatus('offline');return false;}
     const errors=[mainResult,memberResult].filter(r=>!r.ok).map(r=>r.error).filter(Boolean);

@@ -1,3 +1,5 @@
+import {Capacitor,CapacitorHttp} from '@capacitor/core';
+import {createReadTransport} from './read-transport.js';
 import {diagnostics} from './diagnostics.js';
 import { createClient } from '@supabase/supabase-js';
 import {AUTH_STORAGE_KEY} from './offline-store.js';
@@ -6,8 +8,10 @@ import {createSessionReader} from './sync-manager.js';
 const supabaseUrl = 'https://osxxmmutwehabkvylkki.supabase.co';
 const supabaseKey = 'sb_publishable_gz-nZ6AqOiz8dXF3TVkXoQ_TBceFTXW';
 
+const transport=createReadTransport({webFetch:(input,init)=>globalThis.fetch(input,init),nativeRequest:options=>CapacitorHttp.request(options),isNative:()=>Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='android',origin:supabaseUrl});
+
 export const supabase = createClient(supabaseUrl, supabaseKey, {
-  global: {fetch: diagnostics.makeFetch((input,init)=>globalThis.fetch(input,init))},
+  global: {fetch: diagnostics.makeFetch(transport)},
   auth: {
     storageKey: AUTH_STORAGE_KEY,
     persistSession: true,
