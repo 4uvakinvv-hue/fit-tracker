@@ -16,4 +16,4 @@ function offlineShell(){
   writeFileSync(worker,source);
  }};
 }
-export default defineConfig({base:'./',plugins:[react(),offlineShell()]});
+export default defineConfig({base:'./',build:{target:'chrome74',cssTarget:'chrome74'},plugins:[react(),offlineShell()]});

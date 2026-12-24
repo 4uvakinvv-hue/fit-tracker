@@ -11,6 +11,7 @@ jobs:
     timeout-minutes: 18
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         api: [29,35]
     env:
@@ -85,7 +86,7 @@ jobs:
             if grep -F 'FORMA_NATIVE_FIXTURE_FAIL' native-fixture.log; then exit 1; fi
             sleep 2
           done
-          echo 'Native fixture did not finish'; exit 1
+          echo 'Native fixture did not finish'; grep -Ei 'Capacitor/Console|JavaScript Error|FORMA_NATIVE_FIXTURE|AndroidRuntime.*FATAL' native-fixture.log | tail -80 || true; exit 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

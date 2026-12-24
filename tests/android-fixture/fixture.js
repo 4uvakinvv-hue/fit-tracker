@@ -1,3 +1,4 @@
+import '../../src/platform-compat.js';
 import {Capacitor,CapacitorHttp} from '@capacitor/core';
 import {createClient} from '@supabase/supabase-js';
 import {createAndroidTransport} from '../../src/android-transport.js';
