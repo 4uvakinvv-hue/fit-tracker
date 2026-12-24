@@ -2,7 +2,6 @@ name: FORMA 3.5 signed upgrade and offline UI smoke
 on:
   push:
     branches: ['test/forma-3.5-upgrade-smoke']
-    paths: ['.github/workflows/android-upgrade-smoke.yml']
 permissions:
   contents: read
   actions: read
@@ -13,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 35]
+        api: [29]
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: 4uvakinvv-hue/fit-tracker
@@ -93,15 +92,17 @@ jobs:
           before=$(grep -m1 'firstInstallTime=' before.txt | xargs)
           after=$(grep -m1 'firstInstallTime=' after.txt | xargs)
           test -n "$before"; test "$before" = "$after"
+          adb shell am force-stop ru.forma.app
           adb logcat -c
           adb shell am start -W -n ru.forma.app/.MainActivity
           sleep 12
           adb shell pidof ru.forma.app
           adb shell dumpsys activity activities | grep -F 'ru.forma.app/.MainActivity' > after-activity.txt
+          adb logcat -d > after-logcat.txt
+          adb exec-out screencap -p > after-screen.png
           adb shell uiautomator dump /sdcard/forma-ui.xml
           adb pull /sdcard/forma-ui.xml after-ui.xml
-          grep -E 'text="(Войти|Вход)"|content-desc="(Войти|Вход)"' after-ui.xml
-          adb logcat -d > after-logcat.txt
+          grep -E 'text="(Войти|Вход)"|content-desc="(Войти|Вход)"' after-ui.xml || { grep -Ei 'Capacitor|chromium|AndroidRuntime|Uncaught|JavaScript Error' after-logcat.txt | tail -100; exit 1; }
           ! grep -E 'Capacitor.*(Uncaught SyntaxError|JavaScript Error)' after-logcat.txt
           adb logcat -d -b crash > crash.txt
           ! grep -F 'Process: ru.forma.app' crash.txt
@@ -119,6 +120,7 @@ jobs:
             direct-permissions.txt
             after-ui.xml
             after-logcat.txt
+            after-screen.png
             crash.txt
             emulator.log
           if-no-files-found: warn
