@@ -1,0 +1,97 @@
+name: FORMA actual Android system HTTPS fixture
+on:
+  push:
+    branches: ['test/forma-3.5-native-transport']
+    paths: ['tests/android-fixture/**','.github/workflows/forma-android-native-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29,35]
+    env:
+      API: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Build isolated fixture APK with no production credentials
+        run: |
+          set -euo pipefail
+          npx vite build --config tests/android-fixture/vite.config.mjs
+          npx cap add android
+          npx cap sync android
+          sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
+          mkdir -p android/app/src/main/res/raw android/app/src/main/res/xml "$RUNNER_TEMP/native-fixture"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$RUNNER_TEMP/native-fixture/key.pem" -out "$RUNNER_TEMP/native-fixture/cert.pem" -subj '/CN=10.0.2.2' -addext 'subjectAltName=IP:10.0.2.2' -addext 'basicConstraints=critical,CA:TRUE'
+          cp "$RUNNER_TEMP/native-fixture/cert.pem" android/app/src/main/res/raw/fixture_ca.pem
+          cat > android/app/src/main/res/xml/fixture_network.xml <<'XML'
+          <network-security-config><domain-config cleartextTrafficPermitted="false"><domain includeSubdomains="false">10.0.2.2</domain><trust-anchors><certificates src="@raw/fixture_ca"/></trust-anchors></domain-config></network-security-config>
+          XML
+          sed -i '/<application/a\        android:networkSecurityConfig="@xml/fixture_network"' android/app/src/main/AndroidManifest.xml
+          grep -F 'android:networkSecurityConfig="@xml/fixture_network"' android/app/src/main/AndroidManifest.xml
+          (cd android && chmod +x gradlew && ./gradlew assembleDebug)
+      - name: Boot emulator with system network enabled
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          system="system-images;android-${API};google_apis;x86_64"
+          "$sdkmanager" "platform-tools" "emulator" "$system"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/forma-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$avdmanager" create avd --force --name forma-native-fixture --package "$system" --path "$ANDROID_AVD_HOME/forma-native-fixture.avd"
+          test -f "$ANDROID_AVD_HOME/forma-native-fixture.avd/config.ini"
+          if ! test -f "$ANDROID_AVD_HOME/forma-native-fixture.ini"; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/forma-native-fixture.avd" "$API" > "$ANDROID_AVD_HOME/forma-native-fixture.ini"
+          fi
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd forma-native-fixture -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
+          timeout 180 adb wait-for-device
+          for i in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell svc wifi enable
+          adb shell svc data enable
+      - name: Run real Capacitor HTTPS transport against local fixture
+        run: |
+          set -euo pipefail
+          nohup python tests/android-fixture/server.py "$RUNNER_TEMP/native-fixture/cert.pem" "$RUNNER_TEMP/native-fixture/key.pem" > fixture-server.log 2>&1 &
+          sleep 1
+          grep -F 'fixture HTTPS ready' fixture-server.log
+          adb install android/app/build/outputs/apk/debug/app-debug.apk | grep Success
+          adb logcat -c
+          adb shell am start -W -n ru.forma.app/.MainActivity
+          for i in $(seq 1 60); do
+            adb logcat -d > native-fixture.log
+            if grep -F 'FORMA_NATIVE_FIXTURE_PASS' native-fixture.log; then exit 0; fi
+            if grep -F 'FORMA_NATIVE_FIXTURE_FAIL' native-fixture.log; then exit 1; fi
+            sleep 2
+          done
+          echo 'Native fixture did not finish'; exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-native-fixture-api-${{ matrix.api }}
+          path: |
+            native-fixture.log
+            fixture-server.log
+            emulator.log
+          if-no-files-found: warn
