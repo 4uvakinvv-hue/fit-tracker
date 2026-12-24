@@ -58,7 +58,7 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '3.4';
+const APP_VERSION = '3.5';
 async function sendDiagnosticReport(p_user_id,p_report){
   const {data,error}=await supabase.rpc('forma_report_diagnostics_v1',{p_user_id,p_report});
   return !error&&data===true;
