@@ -2,7 +2,6 @@ name: FORMA actual Android system HTTPS fixture
 on:
   push:
     branches: ['test/forma-3.5-native-transport']
-    paths: ['tests/android-fixture/**','.github/workflows/forma-android-native-fixture.yml']
 permissions:
   contents: read
 jobs:
@@ -41,7 +40,7 @@ jobs:
           XML
           sed -i '/<application/a\        android:networkSecurityConfig="@xml/fixture_network"' android/app/src/main/AndroidManifest.xml
           grep -F 'android:networkSecurityConfig="@xml/fixture_network"' android/app/src/main/AndroidManifest.xml
-          (cd android && chmod +x gradlew && ./gradlew assembleDebug)
+          (cd android && chmod +x gradlew && (./gradlew assembleDebug || (sleep 20 && ./gradlew assembleDebug)))
       - name: Boot emulator with system network enabled
         run: |
           set -euo pipefail
