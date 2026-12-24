@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29]
+        api: [29,35]
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: 4uvakinvv-hue/fit-tracker
@@ -24,9 +24,9 @@ jobs:
           set -euo pipefail
           mkdir -p old direct
           gh release download android-signed-current --pattern forma-android.apk --dir old
-          gh api /repos/$GH_REPO/actions/artifacts/17793145152/zip > direct.zip
+          gh api /repos/$GH_REPO/actions/artifacts/17792393213/zip > direct.zip
           echo "609c8fa87a1f8e7a9bbc2d0c0582ea6e7654cb56cbac86b1d0eb24cfc8ad54e3  old/forma-android.apk" | sha256sum --check
-          echo "30f16e82428a12b095509054416aa56da61b9c7330b7ec51008537cfb9f27669  direct.zip" | sha256sum --check
+          echo "30bb6fdeb177b266bbf9a08fec64eb32e03daae7cc63b912ae37b57cfcb7add0  direct.zip" | sha256sum --check
           unzip -q direct.zip -d direct
           bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           for apk in old/forma-android.apk direct/forma-direct-v3.5.apk; do
@@ -92,16 +92,19 @@ jobs:
           before=$(grep -m1 'firstInstallTime=' before.txt | xargs)
           after=$(grep -m1 'firstInstallTime=' after.txt | xargs)
           test -n "$before"; test "$before" = "$after"
-          adb shell am force-stop ru.forma.app
           adb logcat -c
           adb shell am start -W -n ru.forma.app/.MainActivity
           sleep 12
           adb shell pidof ru.forma.app
           adb shell dumpsys activity activities | grep -F 'ru.forma.app/.MainActivity' > after-activity.txt
+          for i in $(seq 1 4); do
+            adb shell uiautomator dump /sdcard/forma-ui.xml
+            adb pull /sdcard/forma-ui.xml after-ui.xml
+            if grep -Eq 'text="(Войти|Вход)"|content-desc="(Войти|Вход)"' after-ui.xml; then break; fi
+            sleep 7
+          done
           adb logcat -d > after-logcat.txt
           adb exec-out screencap -p > after-screen.png
-          adb shell uiautomator dump /sdcard/forma-ui.xml
-          adb pull /sdcard/forma-ui.xml after-ui.xml
           grep -E 'text="(Войти|Вход)"|content-desc="(Войти|Вход)"' after-ui.xml || { grep -Ei 'Capacitor|chromium|AndroidRuntime|Uncaught|JavaScript Error' after-logcat.txt | tail -100; exit 1; }
           ! grep -E 'Capacitor.*(Uncaught SyntaxError|JavaScript Error)' after-logcat.txt
           adb logcat -d -b crash > crash.txt
