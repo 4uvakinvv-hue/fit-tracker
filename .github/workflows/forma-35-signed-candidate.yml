@@ -1,0 +1,129 @@
+name: Signed direct update candidate (not published)
+
+on:
+  push:
+    branches: ["test/forma-3.5-signed-candidate"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forma-direct-android-${{ github.ref }}-${{ github.event_name }}-${{ inputs.rustore_version_code || 'default' }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: ${{ matrix.channel == 'rustore' && 'Signed direct APK' || 'Debug test artifact (not published)' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [rustore]
+    env:
+      RUSTORE_VERSION_CODE: '3501'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned image generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run regression tests
+        run: |
+          python scripts/prepare-icons.py
+          node --test --test-force-exit tests/*.test.mjs
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Create Android project
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+          python scripts/prepare-icons.py --android
+
+      - name: Configure native step counter, Health Connect and Android version
+        run: |
+          sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
+          sed -i '/dependencies {/a\    implementation "com.google.android.gms:play-services-fitness:21.2.0"\n    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
+          mkdir -p android/app/src/main/java/ru/forma/app
+          cp native/android/SystemStepsPlugin.java android/app/src/main/java/ru/forma/app/SystemStepsPlugin.java
+          cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
+          cp native/android/AppUpdateInfoPlugin.java android/app/src/main/java/ru/forma/app/AppUpdateInfoPlugin.java
+          cp native/android/FlaneuringStore.java android/app/src/main/java/ru/forma/app/FlaneuringStore.java
+          cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
+          cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
+          sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
+          sed -i 's/versionCode 1/versionCode 3401/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "3.5"/' android/app/build.gradle
+
+      - name: Configure direct updater
+        run: python scripts/android-direct-updates.py configure android
+
+      - name: Build and sign direct APK
+        if: env.RUSTORE_VERSION_CODE != ''
+        env:
+          VERSION_CODE: ${{ env.RUSTORE_VERSION_CODE }}
+          KEYSTORE_BASE64: ${{ secrets.FORMA_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.FORMA_RELEASE_STORE_PASSWORD }}
+          SIGNER_SHA256: "4367C4C345E8BD7F9A88CC902D6B48032E8608A1F43805733E9578DEEFA8D5BC"
+        run: |
+          set -euo pipefail
+          current_version_code=$(awk '$1 == "versionCode" { print $2 }' android/app/build.gradle)
+          [[ "$current_version_code" =~ ^[1-9][0-9]*$ ]] || { echo "Could not read the current Android versionCode."; exit 1; }
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > current_version_code && VERSION_CODE <= 2100000000 )) || {
+            echo "Use a versionCode higher than the previous release and at most 2100000000."
+            exit 1
+          }
+          : "${KEYSTORE_BASE64:?Missing release keystore}" "${STORE_PASSWORD:?Missing store password}"
+          [[ "$SIGNER_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid expected SHA-256 signing certificate fingerprint."; exit 1; }
+
+          umask 077
+          key_dir=$(mktemp -d)
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key_dir/forma-release.p12"
+          unset KEYSTORE_BASE64
+          keytool -exportcert -keystore "$key_dir/forma-release.p12" -storetype PKCS12 \
+            -alias forma-release -storepass:env STORE_PASSWORD -file "$key_dir/cert.der"
+          cert=$(sha256sum "$key_dir/cert.der" | cut -d ' ' -f 1)
+          [[ "${cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected keystore certificate: $cert"; exit 1; }
+
+          sed -i "s/versionCode $current_version_code/versionCode $VERSION_CODE/" android/app/build.gradle
+          (cd android && chmod +x gradlew && (env -u STORE_PASSWORD ./gradlew assembleRelease || (sleep 20 && env -u STORE_PASSWORD ./gradlew assembleRelease)))
+
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          "$build_tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$key_dir/aligned.apk"
+          "$build_tools/apksigner" sign --ks "$key_dir/forma-release.p12" --ks-key-alias forma-release \
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-direct-v3.5.apk "$key_dir/aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs forma-direct-v3.5.apk)
+          printf '%s\n' "$verification"
+          apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+          [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
+          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-direct-v3.5.apk
+          python scripts/android-direct-updates.py verify "$build_tools/aapt" forma-direct-v3.5.apk direct
+          "$build_tools/aapt" dump badging forma-direct-v3.5.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.5'"
+
+      - name: Upload signed direct APK
+        if: env.RUSTORE_VERSION_CODE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: forma-direct-v3.5-${{ env.RUSTORE_VERSION_CODE }}
+          path: forma-direct-v3.5.apk
+          if-no-files-found: error
+
