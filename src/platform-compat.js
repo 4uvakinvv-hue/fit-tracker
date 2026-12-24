@@ -9,6 +9,10 @@ export function installPlatformCompat(scope=globalThis){
      return this.all(Array.from(iterable,value=>this.resolve(value).then(value=>({status:'fulfilled',value}),reason=>({status:'rejected',reason}))));
    }});
  }
+ const array=scope.Array?.prototype;
+ if(array&&typeof array.at!=='function'){
+   scope.Object.defineProperty(array,'at',{configurable:true,writable:true,value:function(index){const len=this.length;const n=Number(index)||0;const i=Math.trunc(n);const k=i<0?len+i:i;return k<0||k>=len?undefined:this[k];}});
+ }
  const crypto=scope.crypto;
  if(crypto&&typeof crypto.randomUUID!=='function'&&typeof crypto.getRandomValues==='function'){
    scope.Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=>{
