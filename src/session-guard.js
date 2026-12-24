@@ -1,17 +1,19 @@
 // Device-only auth admission. The SDK remains the sole owner of access/refresh
 // credentials. A cached user can open offline UI but never authorize a REST call.
-const timeoutError=()=>Object.assign(new Error('Сессию пока не удалось подтвердить'),{code:'SESSION_UNAVAILABLE',status:401});
+const timeoutError=(reason='auth')=>Object.assign(new Error(reason==='transport'?'Не удалось связаться с сервером входа':'Сессию пока не удалось подтвердить'),{code:'SESSION_UNAVAILABLE',status:401,reason});
+const transportFailure=e=>e?.name==='AuthRetryableFetchError'||e?.name==='TypeError'||e?.name==='AbortError'||e?.code==='SYNC_TIMEOUT'||[0,502,503,504,522,523,524].includes(e?.status);
 export function createSessionAdmission(read,{isOnline=()=>true,timeoutMs=8000,now=Date.now}={}){
  return async function requireRemoteSession(owner){
   if(!owner)throw timeoutError();
   if(!isOnline())throw Object.assign(new Error('Нет интернета'),{code:'SYNC_OFFLINE'});
   let timer;
   try{
-   const {data,error}=await Promise.race([read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(timeoutError()),timeoutMs);})]);
+   const {data,error}=await Promise.race([read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(timeoutError('transport')),timeoutMs);})]);
    const session=data?.session;
-   if(error||session?.user?.id!==owner||!session?.access_token||!Number.isFinite(session.expires_at)||session.expires_at*1000<=now())throw timeoutError();
+   if(error)throw timeoutError(transportFailure(error)?'transport':'auth');
+   if(session?.user?.id!==owner||!session?.access_token||!Number.isFinite(session.expires_at)||session.expires_at*1000<=now())throw timeoutError();
    return session;
-  }finally{clearTimeout(timer);}
+  }catch(error){if(transportFailure(error))throw timeoutError('transport');throw error;}finally{clearTimeout(timer);}
  };
 }
 // Supabase's fetchWithAuth uses the public API key as its Bearer fallback when

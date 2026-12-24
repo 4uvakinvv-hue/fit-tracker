@@ -1080,8 +1080,8 @@ export default function App(){
       const restored=wasOffline||authUnavailable;wasOffline=false;
       running=(async()=>{
         let session;
-        try{session=await requireRemoteSession(id);}catch{
-          if(active&&authRef.current?.user?.id===id){authUnavailable=true;setNetworkStatus(navigator.onLine===false?'offline':'auth');if(Capacitor.isNativePlatform()&&(launch||Date.now()-lastNative>=30*60*1000)){lastNative=Date.now();void syncSteps(false,authRef.current,{reason:'auth-unavailable'});}}
+        try{session=await requireRemoteSession(id);}catch(error){
+          if(active&&authRef.current?.user?.id===id){authUnavailable=true;setNetworkStatus(classifySyncError(error,navigator.onLine!==false));if(Capacitor.isNativePlatform()&&(launch||Date.now()-lastNative>=30*60*1000)){lastNative=Date.now();void syncSteps(false,authRef.current,{reason:'auth-unavailable'});}}
           return false;
         }
         if(!active||authRef.current?.user?.id!==id)return false;
@@ -1319,7 +1319,7 @@ export default function App(){
     const current=()=>authRef.current?.user?.id===id;
     if(!current())return false;
     if(navigator.onLine===false){setNetworkStatus('offline');return false;}
-    try{await requireRemoteSession(id);}catch{if(current())setNetworkStatus(navigator.onLine===false?'offline':'auth');return false;}
+    try{await requireRemoteSession(id);}catch(error){if(current())setNetworkStatus(classifySyncError(error,navigator.onLine!==false));return false;}
     if(!current())return false;
     const scope=progress.scope||'all';
     const sequence=scope==='all'?++refreshStatusSequence.current:refreshStatusSequence.current;
@@ -1829,7 +1829,7 @@ export default function App(){
     <SeasonalAtmosphere season={season}/>
     {desktop&&<DesktopNav screen={screen} profile={profile} onNavigate={navigate}/>}
     {screen==='planner'&&<Suspense fallback={<main className="sub-screen fd-screen">Загружаем календарь…</main>}><DesktopPlanner key={userId} userId={userId} profile={profile} members={members} schedule={schedule} initialDate={selectedDateKey} onLegacySave={savePlan} onLegacyDelete={deletePlan} onOpenGym={()=>navigate('coach-workout')} onBack={()=>goBack('home')}/></Suspense>}
-    {screen==='home'&&<Home desktop={desktop} userId={userId} updateUnread={appUpdate.notice?.status==='available'&&appUpdate.notice.unread} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} visibleSteps={displayStepRows(dailySteps,pendingSteps)} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={loadPendingGpsSessions().some(item=>!item.ownerId)?'Есть сохранённые GPS-записи старой версии. Подтверди аккаунт для синхронизации.':pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkNotice(networkStatus)||syncProblem} onSyncOffline={()=>{const id=authRef.current?.user?.id;if(!id)return;void recoverUnassignedGps().then(async()=>{let verified;try{verified=await requireRemoteSession(id);}catch{setNetworkStatus(navigator.onLine===false?'offline':'auth');if(Capacitor.isNativePlatform())void syncSteps(false,authRef.current,{reason:'manual-offline'});return;}await syncGymOutbox(verified,{force:true});await loadData(true,verified,{reason:'manual'});window.dispatchEvent(new Event('forma:session-recovered'));if(Capacitor.isNativePlatform())void syncSteps(false,verified,{reason:'manual-reconnect'});}).catch(()=>setSyncProblem('Не удалось обновить данные. Локальная копия сохранена.'));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
+    {screen==='home'&&<Home desktop={desktop} userId={userId} updateUnread={appUpdate.notice?.status==='available'&&appUpdate.notice.unread} onNavigate={navigate} onOpenProfile={()=>navigate('profile')} schedule={schedule} sessions={numberedSessions} profile={profile} dailySteps={dailySteps} visibleSteps={displayStepRows(dailySteps,pendingSteps)} expeditionDays={expeditionDays} saveNotice={saveNotice} syncNotice={loadPendingGpsSessions().some(item=>!item.ownerId)?'Есть сохранённые GPS-записи старой версии. Подтверди аккаунт для синхронизации.':pendingCount?('Ожидает синхронизации: '+pendingCount+' · данные на устройстве'):networkNotice(networkStatus)||syncProblem} onSyncOffline={()=>{const id=authRef.current?.user?.id;if(!id)return;void recoverUnassignedGps().then(async()=>{let verified;try{verified=await requireRemoteSession(id);}catch(error){setNetworkStatus(classifySyncError(error,navigator.onLine!==false));if(Capacitor.isNativePlatform())void syncSteps(false,authRef.current,{reason:'manual-offline'});return;}await syncGymOutbox(verified,{force:true});await loadData(true,verified,{reason:'manual'});window.dispatchEvent(new Event('forma:session-recovered'));if(Capacitor.isNativePlatform())void syncSteps(false,verified,{reason:'manual-reconnect'});}).catch(()=>setSyncProblem('Не удалось обновить данные. Локальная копия сохранена.'));}} isBoss={isBoss} adminNotifications={adminNotifications} adminUnreadCount={adminUnreadCount} adminWebPushActive={adminWebPushActive} onToggleAdminWebPush={toggleAdminWebPush} onTrainer={requestTrainer} onMarkNotificationsRead={markNotificationsRead} stepsStatus={stepsStatus} stepsSyncing={stepsSyncing} onEnableSteps={()=>syncSteps(true,authSession,{fullHistory:true,reason:'manual'})} onOpenSteps={()=>navigate('steps-history')} onOpenFeed={()=>navigate('feed')} selectedDateKey={selectedDateKey} setSelectedDateKey={setSelectedDateKey} onSavePlan={savePlan} onDeletePlan={deletePlan} onProposal={sendProposal} onOpenWorkout={openAdd}
       favoriteIds={favoriteIds} onOpenFavorite={openFavorite}
       programDay={programDay} onOpenProgram={()=>navigate('forma100')}/>}
     {screen==='challenges'&&<Challenges desktop={desktop} members={members} key={userId} userId={userId} today={programToday}
@@ -3553,7 +3553,7 @@ function FeedScreen({userId,appUpdate}){
     <div className="feed-list">
       {status==='cached'&&<small role="status">Последние сохранённые события</small>}
       {status==='loading'&&!events.length&&<div className="empty-state" role="status">Загружаем ленту…</div>}
-      {status==='error'&&<div className="empty-state"><p role="status">{events.length?'Показаны последние сохранённые события. Не удалось обновить ленту.':'Не удалось обновить ленту.'}</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}
+      {status==='error'&&<div className="empty-state"><p role="status">{events.length?'Показаны последние сохранённые события. Не удалось обновить ленту.':'Лента пока не загружалась. Не удалось связаться с базой.'}</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}
       {status==='ready'&&!events.length&&<div className="empty-state">В ленте пока тихо.</div>}
       {events.map(e=><FeedEventCard key={e.id} event={e}/>)}
     </div>

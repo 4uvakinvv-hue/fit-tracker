@@ -3,6 +3,7 @@ const noop=()=>{};
 export const rpcUnavailable=error=>['PGRST202','42883'].includes(error?.code);
 export function classifySyncError(error,online=true){
  if(!online||error?.code==='SYNC_OFFLINE')return 'offline';
+ if(error?.reason==='transport')return 'server';
  const code=String(error?.code||'');
  const status=Number(error?.status||error?.statusCode||0);
  const message=String(error?.message||'');

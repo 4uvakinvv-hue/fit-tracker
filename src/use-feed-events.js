@@ -25,11 +25,12 @@ export function useFeedEvents(userId,{requireSession=requireRemoteSession}={}) {
       const controller = new AbortController();
       request = controller;
       // Allows the bounded WebView/native read path to finish.
-      const timeout = setTimeout(() => controller.abort(), 26000);
+      let timeout;
       setView(prev=>prev.userId===userId?{...prev,status:'loading'}:prev);
       try {
         await requireSession(userId);
         if(!active||controller.signal.aborted)return;
+        timeout=setTimeout(()=>controller.abort(),26000);
         const {data, error} = await supabase.rpc('feed_recent', {p_limit: 30}).abortSignal(controller.signal);
         if (!active||controller.signal.aborted) return;
         if (error || !Array.isArray(data)) throw error || new Error('Invalid feed response');
