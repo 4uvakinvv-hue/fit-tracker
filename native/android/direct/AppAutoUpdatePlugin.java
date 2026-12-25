@@ -87,8 +87,11 @@ public final class AppAutoUpdatePlugin extends Plugin {
   @PluginMethod public void cancelInstall(PluginCall call){INSTALL_GENERATION.incrementAndGet();call.resolve();}
   @PluginMethod public void installVerified(PluginCall call){
     final Context c=getContext();Integer expected=call.getInt("versionCode");
-    if(!Boolean.TRUE.equals(call.getBoolean("safeToInstall",false))||expected==null||!nativeSafe(c)){
-      call.reject("Заверши текущую запись GPS-маршрута перед обновлением.","workout");return;
+    if(!Boolean.TRUE.equals(call.getBoolean("safeToInstall",false))||expected==null){
+      call.reject("Открой экран обновлений и попробуй снова.","update-state");return;
+    }
+    if(!nativeSafe(c)){
+      call.reject("Сейчас идёт запись GPS-маршрута. Заверши запись перед обновлением.","workout");return;
     }
     if(!VerifiedUpdateFiles.enabled(c)||!c.getPackageManager().canRequestPackageInstalls()){
       call.reject("Разреши установку приложений в настройках Android.","permission");return;
