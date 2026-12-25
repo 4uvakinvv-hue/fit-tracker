@@ -22,12 +22,12 @@ export function useFollowing(userId){
   window.addEventListener('forma:following-changed',changed);window.addEventListener('forma-resume',load);window.addEventListener('online',load);
   return()=>{active=false;++epoch.current;window.removeEventListener('forma:following-changed',changed);window.removeEventListener('forma-resume',load);window.removeEventListener('online',load);};
  },[userId]);
- async function toggle(actorId,enabled){
-  if(!userId||actorId===userId||lock.current||!view.ready)return;
+ async function change(actorId,enabled,all=false){
+  if(!userId||(!all&&actorId===userId)||lock.current||!view.ready)return;
   const generation=epoch.current;lock.current=true;setView(v=>({...v,busy:true,error:''}));
-  try{await requireRemoteSession(userId);const {data,error}=await supabase.rpc('forma_set_follow',{p_actor:actorId,p_enabled:enabled});if(error)throw error;const ids=normalize(data);if(ids.includes(actorId)!==enabled)throw Error('Following confirmation missing');if(generation===epoch.current){setView({userId,ids,ready:true,error:'',busy:false});window.dispatchEvent(new CustomEvent('forma:following-changed',{detail:{userId,ids}}));}}
+  try{await requireRemoteSession(userId);const {data,error}=all?await supabase.rpc('forma_unfollow_all'):await supabase.rpc('forma_set_follow',{p_actor:actorId,p_enabled:enabled});if(error)throw error;const ids=normalize(data);if(all?ids.length!==0:ids.includes(actorId)!==enabled)throw Error('Following confirmation missing');if(generation===epoch.current){setView({userId,ids,ready:true,error:'',busy:false});window.dispatchEvent(new CustomEvent('forma:following-changed',{detail:{userId,ids}}));}}
   catch{if(generation===epoch.current)setView(v=>({...v,busy:false,error:'Не удалось изменить подписку. Попробуй ещё раз.'}));}
   finally{if(generation===epoch.current)lock.current=false;}
  }
- return {...(view.userId===userId?view:{userId,ids:[],ready:false,error:'',busy:false}),toggle};
+ return {...(view.userId===userId?view:{userId,ids:[],ready:false,error:'',busy:false}),toggle:(actorId,enabled)=>change(actorId,enabled),unfollowAll:()=>change(null,false,true)};
 }
