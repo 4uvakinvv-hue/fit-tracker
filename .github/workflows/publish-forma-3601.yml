@@ -1,0 +1,90 @@
+name: Publish verified FORMA 3.6 direct signed APK
+on:
+  push:
+    branches: ['publish/forma-3.6-3601']
+    paths: ['.github/workflows/publish-forma-3601.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: forma-signed-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/publish/forma-3.6-3601' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: 4uvakinvv-hue/fit-tracker
+      EXPECTED_ARCHIVE_SHA: 18d8c95dc46489172cc0fd78254971e97a5bbae175d8cc753d42bfff43d1efd9
+      EXPECTED_SHA: 4e7e2489ac04cf70f02f7091836549fdf80cd44d0279b6784ec172d77cee6bdd
+      EXPECTED_CERT: 4367c4c345e8bd7f9a88cc902d6b48032e8608a1f43805733e9578deefa8d5bc
+      OLD_SHA: 10322d51e790b0dc3ecf4a230c1db922ba7c36898237445cfdd23348cf60c4b2
+    steps:
+      - name: Verify tested artifact, preserve previous release and publish exact APK
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p incoming old check backup backup-check
+          gh api /repos/$GH_REPO/actions/runs/51808446217 --jq .conclusion | grep -Fx success
+          gh api /repos/$GH_REPO/actions/runs/51808446194 --jq .conclusion | grep -Fx success
+          gh api /repos/$GH_REPO/actions/runs/51808459160 --jq .conclusion | grep -Fx success
+          gh api /repos/$GH_REPO/actions/artifacts/17856918077/zip > incoming/verified.zip
+          echo "$EXPECTED_ARCHIVE_SHA  incoming/verified.zip" | sha256sum --check
+          unzip -p incoming/verified.zip forma-direct-v3.6.apk > forma-android.apk
+          echo "$EXPECTED_SHA  forma-android.apk" | sha256sum --check
+          unzip -p forma-android.apk assets/public/privacypolicy.html > packaged-policy.html
+          curl -fL --retry 3 'https://4uvakinvv-hue.github.io/fit-tracker/privacypolicy.html' -o published-policy.html
+          cmp packaged-policy.html published-policy.html
+          echo "fab8ed8cca5dae4cb9b93562182acce13433d5dfc3c4a01ce277018d8fd65b85  packaged-policy.html" | sha256sum --check
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          cert() {
+            "$bt/apksigner" verify --print-certs "$1" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p'
+          }
+          badging() {
+            "$bt/aapt" dump badging "$1" | (head -n 1; cat >/dev/null)
+          }
+          [[ "$(cert forma-android.apk)" == "$EXPECTED_CERT" ]]
+          badging forma-android.apk | grep -F "name='ru.forma.app' versionCode='3601' versionName='3.6'"
+          "$bt/aapt" dump permissions forma-android.apk > permissions.txt
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' permissions.txt
+          ! grep -F 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION' permissions.txt
+          gh release download android-signed-current --pattern forma-android.apk --pattern forma-update.json --dir old
+          [[ "$(cert old/forma-android.apk)" == "$EXPECTED_CERT" ]]
+          badging old/forma-android.apk | grep -F "name='ru.forma.app' versionCode='3501' versionName='3.5'"
+          echo "$OLD_SHA  old/forma-android.apk" | sha256sum --check
+          python - <<'PY'
+          import json, os, datetime
+          old=json.load(open('old/forma-update.json', encoding='utf-8'))
+          assert old['versionCode']==3501 and old['apkSha256'].lower()==os.environ['OLD_SHA']
+          manifest = {
+              'versionName': '3.6', 'versionCode': 3601, 'packageId': 'ru.forma.app',
+              'signerSha256': os.environ['EXPECTED_CERT'], 'apkSha256': os.environ['EXPECTED_SHA'],
+              'apkUrl': 'https://github.com/4uvakinvv-hue/fit-tracker/releases/download/android-signed-current/forma-android.apk',
+              'distribution': 'direct',
+              'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+          }
+          with open('forma-update.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, indent=2)
+          PY
+          cp old/forma-android.apk backup/forma-android-3.5-3501.apk
+          cp old/forma-update.json backup/forma-update-3.5-3501.json
+          gh release upload android-signed-current backup/forma-android-3.5-3501.apk backup/forma-update-3.5-3501.json --clobber
+          gh release download android-signed-current --pattern forma-android-3.5-3501.apk --pattern forma-update-3.5-3501.json --dir backup-check
+          cmp backup/forma-android-3.5-3501.apk backup-check/forma-android-3.5-3501.apk
+          cmp backup/forma-update-3.5-3501.json backup-check/forma-update-3.5-3501.json
+          rollback() {
+            trap - ERR
+            echo 'Publication verification failed; restoring previous release pair.'
+            gh release upload android-signed-current old/forma-android.apk old/forma-update.json --clobber || true
+          }
+          trap rollback ERR
+          gh release upload android-signed-current forma-android.apk --clobber
+          gh release download android-signed-current --pattern forma-android.apk --dir check
+          cmp forma-android.apk check/forma-android.apk
+          [[ "$(cert check/forma-android.apk)" == "$EXPECTED_CERT" ]]
+          gh release upload android-signed-current forma-update.json --clobber
+          gh release download android-signed-current --pattern forma-update.json --dir check
+          cmp forma-update.json check/forma-update.json
+          trap - ERR
+          echo "Verified stable FORMA 3.6 direct (3601), APK sha256: $EXPECTED_SHA; previous release preserved."
