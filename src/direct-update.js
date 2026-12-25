@@ -4,24 +4,13 @@ export const directUpdater=Direct;
 export function directUpdateAvailable(){
  return Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='android'&&Capacitor.isPluginAvailable('AppAutoUpdate');
 }
-// Deliberately conservative: block updates across ALL local account drafts and
-// queued workouts, not merely the currently selected profile. Fail closed if
-// storage is unavailable or malformed. Never delete or acknowledge a draft.
+// App upgrades retain WebView storage and native persistent files. A draft or
+// a queued write is not a running activity; never delete or acknowledge it here.
+// Only the safe UI screen and storage availability are checked. The native
+// installation guard independently prevents stopping an active GPS recording.
 export function updateSafeToInstall(storage,screen){
  if(!['feed','about'].includes(screen)||!storage)return false;
- try{
-  for(let i=0;i<storage.length;i++){
-   const k=storage.key(i);
-   if(!k)continue;
-   if(k.startsWith('forma:gym-draft:v1:')||/^forma:offline:v1:[^:]+:outbox:/.test(k))return false;
-   if(k==='forma-expedition-v110'&&JSON.parse(storage.getItem(k))!==null)return false;
-   if(k==='forma-gps-pending-v21'){
-    const rows=JSON.parse(storage.getItem(k));
-    if(!Array.isArray(rows)||rows.length)return false;
-   }
-  }
-  return true;
- }catch{return false;}
+ try{return Number.isInteger(storage.length)&&storage.length>=0;}catch{return false;}
 }
 export function normalizeDirectUpdateState(raw){
  if(!raw?.supported)return null;
