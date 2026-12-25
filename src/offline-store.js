@@ -22,13 +22,13 @@ export function patchSnapshot(storage,user,patch){
  return writeSnapshot(storage,user,{...before,...patch(before)});
 }
 // The account ID is the local namespace; never read another account's feed.
-export function readFeedCache(storage,user){
- const saved=read(storage,key(user,'feed'));
+export function readFeedCache(storage,user,scope='all'){
+ const saved=read(storage,key(user,scope==='followed'?'feed-followed':'feed'));
  return saved?.userId===user&&Array.isArray(saved.events)?{events:saved.events.slice(0,30),savedAt:saved.savedAt}:null;
 }
-export function writeFeedCache(storage,user,events){
+export function writeFeedCache(storage,user,events,scope='all'){
  if(!user||!Array.isArray(events))return false;
- try{write(storage,key(user,'feed'),{userId:user,events:events.slice(0,30),savedAt:new Date().toISOString()});return true;}catch{return false;}
+ try{write(storage,key(user,scope==='followed'?'feed-followed':'feed'),{userId:user,events:events.slice(0,30),savedAt:new Date().toISOString()});return true;}catch{return false;}
 }
 export function readCoachCache(storage,user){
  const s=read(storage,key(user,'coach'));return s?.userId===user?s:null;
