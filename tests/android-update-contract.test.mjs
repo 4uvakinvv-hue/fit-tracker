@@ -14,13 +14,13 @@ test('signed update remains same package and pinned signing identity; no automat
  const version=JSON.parse(read('package.json')).version;
  assert.match(version,/^\d+\.\d+$/);
  assert.ok(app.includes("APP_VERSION = '"+version+"'"));
- const candidate=read('.github/workflows/forma-36-signed-candidate.yml');
+ const candidate=read('.github/workflows/forma-37-signed-candidate.yml');
  assert.ok(candidate.includes('versionName "'+version+'"'));
  assert.match(candidate,/SIGNER_SHA256: "4367C4C345E8BD7F9A88CC902D6B48032E8608A1F43805733E9578DEEFA8D5BC"/);
  assert.match(candidate,/matrix:\s*\n\s*channel: \[direct,store\]/);
- assert.match(candidate,/RUSTORE_VERSION_CODE: '3601'/);
+ assert.match(candidate,/RUSTORE_VERSION_CODE: '3701'/);
  assert.doesNotMatch(candidate,/gh release (?:create|delete|upload)|contents: write/);
- assert.match(candidate,/adb install -r direct\/forma-direct-v3\.6\.apk/);
+ assert.match(candidate,/adb install -r direct\/forma-direct-v3\.7\.apk/);
 });
 test('release metadata announced only after verified asset and plugin wired into both Android builds',()=>{
  const workflow=read('.github/workflows/android.yml'),check=read('.github/workflows/android-native-check.yml');
