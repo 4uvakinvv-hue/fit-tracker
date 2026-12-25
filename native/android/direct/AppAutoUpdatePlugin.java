@@ -82,13 +82,13 @@ public final class AppAutoUpdatePlugin extends Plugin {
   }
   private boolean nativeSafe(Context c){
     // Native GPS uses a persistent recorder that can still run when WebView is idle.
-    return !FlaneuringStore.status(c).optBoolean("active",true)&&FlaneuringStore.completed(c).length()==0;
+    // Completed GPS results are persisted and will be synchronized after update.\n    return !FlaneuringStore.status(c).optBoolean("active",true);
   }
   @PluginMethod public void cancelInstall(PluginCall call){INSTALL_GENERATION.incrementAndGet();call.resolve();}
   @PluginMethod public void installVerified(PluginCall call){
     final Context c=getContext();Integer expected=call.getInt("versionCode");
     if(!Boolean.TRUE.equals(call.getBoolean("safeToInstall",false))||expected==null||!nativeSafe(c)){
-      call.reject("Сначала сохрани тренировку или маршрут.","workout");return;
+      call.reject("Заверши текущую запись GPS-маршрута перед обновлением.","workout");return;
     }
     if(!VerifiedUpdateFiles.enabled(c)||!c.getPackageManager().canRequestPackageInstalls()){
       call.reject("Разреши установку приложений в настройках Android.","permission");return;
@@ -121,7 +121,7 @@ public final class AppAutoUpdatePlugin extends Plugin {
             if(target==null||target.activityInfo==null||"android".equals(target.activityInfo.packageName))throw new IllegalStateException("installer missing");
             install.setComponent(new ComponentName(target.activityInfo.packageName,target.activityInfo.name));
             getActivity().startActivity(install);call.resolve();
-          }catch(Exception e){call.reject("Установка пока невозможна. Вернись в приложение после сохранения тренировки.","installer");}
+          }catch(Exception e){call.reject("Установка пока невозможна. Вернись на экран обновлений и попробуй ещё раз.","installer");}
           finally{INSTALLING.set(false);}
         });
       }catch(Exception e){INSTALLING.set(false);call.reject("Не удалось подтвердить скачанное обновление. Проверь интернет и актуальную версию.","verify");}
