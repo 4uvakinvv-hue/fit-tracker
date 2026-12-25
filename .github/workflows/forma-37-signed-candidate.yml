@@ -1,0 +1,264 @@
+name: FORMA 3.7 signed direct and RuStore candidates (not published)
+
+on:
+  push:
+    branches: ["feature/forma-37-update-guard-20261225"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: forma-37-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Signed ${{ matrix.channel }} APK (candidate only)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [direct,store]
+    env:
+      RUSTORE_VERSION_CODE: '3701'
+      VITE_FORMA_STORE_BUILD: ${{ matrix.channel == 'store' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned image generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run regression tests
+        run: |
+          python scripts/prepare-icons.py
+          node --test --test-force-exit tests/*.test.mjs
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Create Android project
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+          python scripts/prepare-icons.py --android
+
+      - name: Configure native step counter, Health Connect and Android version
+        run: |
+          sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />' android/app/src/main/AndroidManifest.xml
+          python scripts/android-health-permissions.py configure android/app/src/main/AndroidManifest.xml node_modules/@capgo/capacitor-health/android/src/main/AndroidManifest.xml
+          sed -i '/dependencies {/a\    implementation "com.google.android.gms:play-services-fitness:21.2.0"\n    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "com.google.guava:guava:33.2.1-android"' android/app/build.gradle
+          mkdir -p android/app/src/main/java/ru/forma/app
+          cp native/android/SystemStepsPlugin.java android/app/src/main/java/ru/forma/app/SystemStepsPlugin.java
+          cp native/android/MainActivity.java android/app/src/main/java/ru/forma/app/MainActivity.java
+          cp native/android/AppUpdateInfoPlugin.java android/app/src/main/java/ru/forma/app/AppUpdateInfoPlugin.java
+          cp native/android/FlaneuringStore.java android/app/src/main/java/ru/forma/app/FlaneuringStore.java
+          cp native/android/FlaneuringService.java android/app/src/main/java/ru/forma/app/FlaneuringService.java
+          cp native/android/FlaneuringPlugin.java android/app/src/main/java/ru/forma/app/FlaneuringPlugin.java
+          sed -i '/<\/application>/i\        <service android:name=".FlaneuringService" android:foregroundServiceType="location" android:exported="false" />' android/app/src/main/AndroidManifest.xml
+          sed -i 's/versionCode 1/versionCode 3601/' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "3.7"/' android/app/build.gradle
+
+      - name: Configure direct updater
+        if: matrix.channel == 'direct'
+        run: python scripts/android-direct-updates.py configure android
+
+      - name: Build and sign candidate APK
+        if: env.RUSTORE_VERSION_CODE != ''
+        env:
+          VERSION_CODE: ${{ env.RUSTORE_VERSION_CODE }}
+          KEYSTORE_BASE64: ${{ secrets.FORMA_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.FORMA_RELEASE_STORE_PASSWORD }}
+          SIGNER_SHA256: "4367C4C345E8BD7F9A88CC902D6B48032E8608A1F43805733E9578DEEFA8D5BC"
+        run: |
+          set -euo pipefail
+          current_version_code=$(awk '$1 == "versionCode" { print $2 }' android/app/build.gradle)
+          [[ "$current_version_code" =~ ^[1-9][0-9]*$ ]] || { echo "Could not read the current Android versionCode."; exit 1; }
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > current_version_code && VERSION_CODE <= 2100000000 )) || {
+            echo "Use a versionCode higher than the previous release and at most 2100000000."
+            exit 1
+          }
+          : "${KEYSTORE_BASE64:?Missing release keystore}" "${STORE_PASSWORD:?Missing store password}"
+          [[ "$SIGNER_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid expected SHA-256 signing certificate fingerprint."; exit 1; }
+
+          umask 077
+          key_dir=$(mktemp -d)
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key_dir/forma-release.p12"
+          unset KEYSTORE_BASE64
+          keytool -exportcert -keystore "$key_dir/forma-release.p12" -storetype PKCS12 \
+            -alias forma-release -storepass:env STORE_PASSWORD -file "$key_dir/cert.der"
+          cert=$(sha256sum "$key_dir/cert.der" | cut -d ' ' -f 1)
+          [[ "${cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected keystore certificate: $cert"; exit 1; }
+
+          sed -i "s/versionCode $current_version_code/versionCode $VERSION_CODE/" android/app/build.gradle
+          (cd android && chmod +x gradlew && (env -u STORE_PASSWORD ./gradlew assembleRelease || (sleep 20 && env -u STORE_PASSWORD ./gradlew assembleRelease)))
+
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          "$build_tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$key_dir/aligned.apk"
+          "$build_tools/apksigner" sign --ks "$key_dir/forma-release.p12" --ks-key-alias forma-release \
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out forma-${{ matrix.channel }}-v3.7.apk "$key_dir/aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs forma-${{ matrix.channel }}-v3.7.apk)
+          printf '%s\n' "$verification"
+          apk_cert=$(printf '%s\n' "$verification" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+          [[ "${apk_cert,,}" == "${SIGNER_SHA256,,}" ]] || { echo "Unexpected APK signing certificate."; exit 1; }
+          python scripts/android-health-permissions.py verify "$build_tools/aapt" forma-${{ matrix.channel }}-v3.7.apk
+          python scripts/android-direct-updates.py verify "$build_tools/aapt" forma-${{ matrix.channel }}-v3.7.apk ${{ matrix.channel }}
+          "$build_tools/aapt" dump badging forma-${{ matrix.channel }}-v3.7.apk | (head -n 1; cat >/dev/null) | grep -F "name='ru.forma.app' versionCode='$VERSION_CODE' versionName='3.7'"
+
+      - name: Verify Russian privacy document packaged
+        run: |
+          unzip -p forma-${{ matrix.channel }}-v3.7.apk assets/public/privacypolicy.html > packaged-policy.html
+          grep -F 'Политика конфиденциальности FORMA' packaged-policy.html
+          grep -F '4uvakinv@mail.ru' packaged-policy.html
+          grep -F 'Сроки и прекращение хранения' packaged-policy.html
+          sha256sum forma-${{ matrix.channel }}-v3.7.apk
+
+      - name: Upload signed candidate APK
+        if: env.RUSTORE_VERSION_CODE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: forma-${{ matrix.channel }}-v3.7-${{ env.RUSTORE_VERSION_CODE }}
+          path: forma-${{ matrix.channel }}-v3.7.apk
+          if-no-files-found: error
+
+
+  upgrade:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29,35]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: 4uvakinvv-hue/fit-tracker
+      CERT: 4367c4c345e8bd7f9a88cc902d6b48032e8608a1f43805733e9578deefa8d5bc
+      API: ${{ matrix.api }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: forma-direct-v3.7-3701
+          path: direct
+      - name: Fetch and verify exact signed APKs
+        run: |
+          set -euo pipefail
+          mkdir -p old direct
+          gh release download android-signed-current --pattern forma-android.apk --dir old
+          echo "4e7e2489ac04cf70f02f7091836549fdf80cd44d0279b6784ec172d77cee6bdd  old/forma-android.apk" | sha256sum --check
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          for apk in old/forma-android.apk direct/forma-direct-v3.7.apk; do
+            signer=$("$bt/apksigner" verify --print-certs "$apk" | sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*$/\1/p')
+            test "$signer" = "$CERT"
+            "$bt/aapt" dump badging "$apk" | (head -n1; cat >/dev/null)
+            sha256sum "$apk"
+          done
+          "$bt/aapt" dump permissions direct/forma-direct-v3.7.apk > direct-permissions.txt
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' direct-permissions.txt
+          ! grep -E 'UPDATE_PACKAGES_WITHOUT_USER_ACTION' direct-permissions.txt
+      - name: Boot Android emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          system="system-images;android-${API};google_apis;x86_64"
+          "$sdkmanager" "platform-tools" "emulator" "$system"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/forma-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$avdmanager" create avd --force --name forma-smoke --package "$system" --path "$ANDROID_AVD_HOME/forma-smoke.avd"
+          "$avdmanager" list avd
+          ls -la "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_AVD_HOME/forma-smoke.avd/config.ini"
+          if ! test -f "$ANDROID_AVD_HOME/forma-smoke.ini"; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/forma-smoke.avd" "$API" > "$ANDROID_AVD_HOME/forma-smoke.ini"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx forma-smoke
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd forma-smoke -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
+          emupid=$!
+          if ! timeout 180 adb wait-for-device; then
+            cat emulator.log
+            exit 1
+          fi
+          kill -0 "$emupid" || { cat emulator.log; exit 1; }
+          for i in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell svc wifi disable
+          adb shell svc data disable
+      - name: Install original, launch offline, upgrade without uninstall and relaunch
+        run: |
+          set -euo pipefail
+          adb install old/forma-android.apk | grep Success
+          adb shell dumpsys package ru.forma.app > before.txt
+          grep -F 'versionCode=3601' before.txt
+          adb shell am start -W -n ru.forma.app/.MainActivity
+          sleep 12
+          adb shell pidof ru.forma.app
+          adb shell dumpsys activity activities | grep -F 'ru.forma.app/.MainActivity' > before-activity.txt
+          adb install -r direct/forma-direct-v3.7.apk | grep Success
+          adb shell dumpsys package ru.forma.app > after.txt
+          grep -F 'versionCode=3701' after.txt
+          grep -F 'versionName=3.7' after.txt
+          before=$(grep -m1 'firstInstallTime=' before.txt | xargs)
+          after=$(grep -m1 'firstInstallTime=' after.txt | xargs)
+          test -n "$before"; test "$before" = "$after"
+          adb logcat -c
+          adb shell am start -W -n ru.forma.app/.MainActivity
+          sleep 12
+          adb shell pidof ru.forma.app
+          adb shell dumpsys activity activities | grep -F 'ru.forma.app/.MainActivity' > after-activity.txt
+          for i in $(seq 1 4); do
+            adb shell uiautomator dump /sdcard/forma-ui.xml
+            adb pull /sdcard/forma-ui.xml after-ui.xml
+            if grep -Eq 'text="(Войти|Вход)"|content-desc="(Войти|Вход)"' after-ui.xml; then break; fi
+            sleep 7
+          done
+          adb logcat -d > after-logcat.txt
+          adb exec-out screencap -p > after-screen.png
+          grep -E 'text="(Войти|Вход)"|content-desc="(Войти|Вход)"' after-ui.xml || { grep -Ei 'Capacitor|chromium|AndroidRuntime|Uncaught|JavaScript Error' after-logcat.txt | tail -100; exit 1; }
+          ! grep -E 'Capacitor.*(Uncaught SyntaxError|JavaScript Error)' after-logcat.txt
+          adb logcat -d -b crash > crash.txt
+          ! grep -F 'Process: ru.forma.app' crash.txt
+          echo "PASS: exact signed 3.6 to 3.7 upgrade without uninstall, preserved firstInstallTime, offline login UI rendered on API $API"
+      - name: Preserve verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-smoke-api-${{ matrix.api }}
+          path: |
+            before.txt
+            after.txt
+            before-activity.txt
+            after-activity.txt
+            direct-permissions.txt
+            after-ui.xml
+            after-logcat.txt
+            after-screen.png
+            crash.txt
+            emulator.log
+          if-no-files-found: warn
