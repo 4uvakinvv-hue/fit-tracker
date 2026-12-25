@@ -22,7 +22,7 @@ export default function DirectUpdatePanel({screen}){
  }
  if(!state)return null;
  function install(){
-  if(!updateSafeToInstall(globalThis.localStorage,screen)){setMessage('Сначала сохрани и синхронизируй незавершённые тренировки и маршруты.');return;}
+  if(!updateSafeToInstall(globalThis.localStorage,screen)){setMessage('Не удалось проверить состояние приложения. Открой раздел «О приложении» и попробуй снова. Данные не удаляются.');return;}
   if(!state.canInstall){void invoke(()=>directUpdater.openInstallPermission());return;}
   void invoke(()=>directUpdater.installVerified({safeToInstall:true,versionCode:state.versionCode}));
  }
