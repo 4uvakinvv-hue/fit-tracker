@@ -78,7 +78,8 @@ export function useFeedEvents(userId,{requireSession=requireRemoteSession,follow
     window.addEventListener('offline',onOffline);
     window.addEventListener('forma-resume', load);
     window.addEventListener('forma:session-recovered',load);
-    window.addEventListener('forma:following-changed',load);
+    const onFollowingChanged=e=>{if(e.detail?.userId!==userId)return;if(request)reloadAfterRequest=true;else void load();};
+    window.addEventListener('forma:following-changed',onFollowingChanged);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
@@ -89,7 +90,7 @@ export function useFeedEvents(userId,{requireSession=requireRemoteSession,follow
       window.removeEventListener('offline',onOffline);
       window.removeEventListener('forma-resume', load);
       window.removeEventListener('forma:session-recovered',load);
-      window.removeEventListener('forma:following-changed',load);
+      window.removeEventListener('forma:following-changed',onFollowingChanged);
       document.removeEventListener('visibilitychange', onVisible);
       void supabase.removeChannel(channel);
     };
