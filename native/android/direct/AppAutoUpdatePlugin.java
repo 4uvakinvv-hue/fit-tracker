@@ -82,7 +82,8 @@ public final class AppAutoUpdatePlugin extends Plugin {
   }
   private boolean nativeSafe(Context c){
     // Native GPS uses a persistent recorder that can still run when WebView is idle.
-    // Completed GPS results are persisted and will be synchronized after update.\n    return !FlaneuringStore.status(c).optBoolean("active",true);
+    // Completed GPS results are persisted and will be synchronized after update.
+    return !FlaneuringStore.status(c).optBoolean("active",true);
   }
   @PluginMethod public void cancelInstall(PluginCall call){INSTALL_GENERATION.incrementAndGet();call.resolve();}
   @PluginMethod public void installVerified(PluginCall call){
