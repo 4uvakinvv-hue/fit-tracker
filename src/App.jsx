@@ -28,6 +28,10 @@ import DeleteAccount from './DeleteAccount.jsx';
 import {clearDeletedAccountStorage,PROTECTED_FORMA_OWNER} from './delete-account.js';
 import {ProfileAvatar,ProfileAvatarEditor} from './ProfileAvatar.jsx';
 import FeedPrivacySettings from './FeedPrivacySettings.jsx';
+import PrivacyPolicyLink from './PrivacyPolicyLink.jsx';
+import DismissibleNotice,{readDismissedNotice,saveDismissedNotice} from './DismissibleNotice.jsx';
+import {useFollowing,fetchFollowing} from './use-following.js';
+import FollowingSettings,{FollowSwitch} from './FollowingSettings.jsx';
 import {rowVolume} from './coach-volume.js';
 import { stepsReadStart, normalizeStepSamples, stepsFreshness, stepsStatusText, sumStepSamplesByDate, selectStepRows, nativeStepRows, changedStepRows, nextHourly55 } from './steps-sync.js';
 import { App as NativeApp } from '@capacitor/app';
@@ -59,7 +63,8 @@ import approvedCombatCard from './assets/activities/approved-combat.png';
 import approvedCrossfitCard from './assets/activities/approved-crossfit.png';
 
 
-const APP_VERSION = '3.5';
+const APP_VERSION = '3.6';
+const STORE_BUILD=import.meta.env.VITE_FORMA_STORE_BUILD==='1';
 async function sendDiagnosticReport(p_user_id,p_report){
   const {data,error}=await supabase.rpc('forma_report_diagnostics_v1',{p_user_id,p_report});
   return !error&&data===true;
@@ -744,7 +749,7 @@ function AuthScreen({initialNotice=''}) {
         <button className="auth-secondary-button" type="button" onClick={backToLogin}>Вернуться ко входу</button>
       </section>
       {message&&<p className="auth-message auth-global-message">{message}</p>}
-      <p className="build-version">Версия {APP_VERSION}</p>
+      <p className="build-version">Версия {APP_VERSION}</p><p><PrivacyPolicyLink/></p>
     </main>;
   }
 
@@ -766,7 +771,7 @@ function AuthScreen({initialNotice=''}) {
         <button className="auth-secondary-button" type="button" onClick={backToLogin}>Вернуться ко входу</button>
       </section>
       {message&&<p className="auth-message auth-global-message">{message}</p>}
-      <p className="build-version">Версия {APP_VERSION}</p>
+      <p className="build-version">Версия {APP_VERSION}</p><p><PrivacyPolicyLink/></p>
     </main>;
   }
 
@@ -803,7 +808,7 @@ function AuthScreen({initialNotice=''}) {
     </form>}
 
     {message&&<p className="auth-message auth-global-message">{message}</p>}
-    <p className="build-version">Версия {APP_VERSION}</p>
+    <p className="build-version">Версия {APP_VERSION}</p><p><PrivacyPolicyLink/></p>
     <p style={{fontSize:11}}><a href="https://platform.fatsecret.com">Powered by fatsecret Platform API</a></p>
   </main>;
 }
@@ -894,7 +899,7 @@ export default function App(){
   }
 
   const [passwordRecovery,setPasswordRecovery]=useState(()=>isPasswordRecoveryUrl());
-  const appUpdate=useAppUpdate(passwordRecovery?null:userId,{onNewRelease:manifest=>void (async()=>{
+  const appUpdate=useAppUpdate(passwordRecovery||STORE_BUILD?null:userId,{onNewRelease:manifest=>void (async()=>{
     // In-app update notices are always visible; system notifications respect
     // the existing notification preference and Android permission.
     try{
@@ -2168,7 +2173,7 @@ function ProfileScreen({desktop,userId,onPlanner,onStats,profile,email,isBoss,on
  <div className="fd-profile-actions"><button type="button" className="secondary-dark" onClick={onPlanner}>План тренировок</button>{desktop&&<button type="button" className="secondary-dark" onClick={onStats}>Статистика</button>}</div>
  <ProfileAvatarEditor profile={profile} onChanged={onAvatarChanged}/>
  <ProfileName profile={profile} onChanged={onNameChanged}/>
- <FeedPrivacySettings key={userId} userId={userId}/>
+ <FeedPrivacySettings key={userId} userId={userId}/><FollowingSettings userId={userId}/><p><PrivacyPolicyLink/></p>
  <section className="glass-card" style={{padding:16,marginBottom:12}}><h2>Контакты</h2><p>{email||'Почта не указана'}</p><small>Для изменения почты используйте подтверждение через настройки аккаунта.</small></section>
  <form className="glass-card" onSubmit={saveWeight} style={{padding:16,marginBottom:12}}><h2>Вес тела</h2><label>Собственный вес, кг <input type="number" min="20" max="400" step="0.1" value={weight} onChange={e=>setWeight(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:10}}/></label><button type="submit" className="secondary-button">Сохранить вес</button>{weightNotice&&<p role="status">{weightNotice}</p>}</form>
  <form className="glass-card" onSubmit={savePassword} style={{padding:16,marginBottom:12}}><h2>Безопасность</h2><label>Новый пароль <input type="password" autoComplete="new-password" minLength="8" value={password} onChange={e=>setPassword(e.target.value)}/></label><button type="submit" className="secondary-button">Сменить пароль</button>{passwordNotice&&<p role="status">{passwordNotice}</p>}</form>
@@ -2206,7 +2211,7 @@ function AboutScreen({onGuide,appUpdate}){
 
   return <main className="tab-screen about-screen about-tab-screen">
     <h1>О приложении</h1>
-    <section className="download-card glass-card compact-download" aria-label="Установка FORMA">
+    {!STORE_BUILD&&<section className="download-card glass-card compact-download" aria-label="Установка FORMA">
       <div>
         <button className="secondary-dark" onClick={openAndroid} disabled={Capacitor.getPlatform()==='android'&&appUpdate?.notice?.status==='incompatible'}>Скачать APK</button>
         {appUpdate?.notice?.status==='incompatible'&&<small>Текущая установка имеет другой ключ подписи. Не удаляй её.</small>}
@@ -2216,9 +2221,9 @@ function AboutScreen({onGuide,appUpdate}){
         <strong>На iPhone:</strong>
         <span>откройте ссылку в Safari → «Поделиться» → «На экран Домой» → «Добавить».</span>
       </div>}
-    </section>
-
-    <DirectUpdatePanel screen="about"/>
+    </section>}
+    {STORE_BUILD?<section className="glass-card" style={{padding:16}}>Обновления этой версии устанавливаются через RuStore.</section>:<DirectUpdatePanel screen="about"/>}
+    <p><PrivacyPolicyLink/></p>
     <section className="about-concept-hero glass-card">
       <BrandWordmark as="h2" className="about-wordmark"/>
       <p>Стань человеком, которым обещал себе стать.</p>
@@ -3440,6 +3445,7 @@ function StatisticsV17({desktop,userId,onProfile,sessions,dailySteps,profile,mem
 }
 
 function MembersV17({members,membersKnown,networkStatus,profile,previousTop5}){
+  const following=useFollowing(profile?.id);
   const season=seasonMeta();
   const leaderboardRef=useRef(null);
   const [openId,setOpenId]=useState(null);
@@ -3477,8 +3483,9 @@ function MembersV17({members,membersKnown,networkStatus,profile,previousTop5}){
       <button type="button" className={'leader-row '+(m.id===profile?.id?'me':'')} onClick={()=>toggle(m)}>
         <span className="rank-place">{m.rank}</span><ProfileAvatar person={m} className="member-avatar"/><div><strong>{m.name}{m.id===profile?.id?' · вы':''}</strong><small>{m.rank===1?'Лидер сезона':'Место №'+m.rank}</small>{m.series_count!==null&&<em>Серий: {Number(m.series_count)||0}</em>}</div><b>★ {m.points||0}</b><i>{openId===m.id?'⌃':'⌄'}</i>
       </button>
-      {openId===m.id&&<div className="member-events-v17">{m.series_count===null?<small>Активности скрыты участником.</small>:loadingId===m.id?<small>Загружаю начисления…</small>:!(events[m.id]||[]).length?<small>Начислений в этом сезоне пока нет.</small>:(events[m.id]||[]).map((event,index)=><div key={event.event_date+'-'+index}><span><strong>{formatDate(event.event_date,{day:'numeric',month:'short'})}</strong><small>{event.reason}</small></span><b className={Number(event.delta)>=0?'plus':'minus'}>{Number(event.delta)>=0?'+':''}{event.delta}</b></div>)}</div>}
+      {openId===m.id&&<div className="member-events-v17">{m.id!==profile?.id&&<FollowSwitch actorId={m.id} following={following}/>}{m.series_count===null?<small>Активности скрыты участником.</small>:loadingId===m.id?<small>Загружаю начисления…</small>:!(events[m.id]||[]).length?<small>Начислений в этом сезоне пока нет.</small>:(events[m.id]||[]).map((event,index)=><div key={event.event_date+'-'+index}><span><strong>{formatDate(event.event_date,{day:'numeric',month:'short'})}</strong><small>{event.reason}</small></span><b className={Number(event.delta)>=0?'plus':'minus'}>{Number(event.delta)>=0?'+':''}{event.delta}</b></div>)}</div>}
     </div>)}</div></div>
+    {members.some(m=>m.id!==profile?.id&&!visibleMembers.some(v=>v.id===m.id))&&<details className="glass-card" style={{padding:12,marginTop:12}}><summary>Другие участники</summary>{members.filter(m=>m.id!==profile?.id&&!visibleMembers.some(v=>v.id===m.id)).map(m=><div key={m.id}><strong>{m.name}</strong><FollowSwitch actorId={m.id} following={following}/></div>)}</details>}
     <section className={'previous-season previous-season-'+previousTheme}><header><small>Прошлый сезон</small><h2>Топ-5 · {season.previousName}</h2></header>{!previousVisible.length&&<div className="empty-state compact-empty">В прошлом сезоне пока нет данных.</div>}<div className="previous-season-list">{previousVisible.map(item=><div className={'previous-row '+(item.name===profile?.name?'me':'')} key={item.rank+'-'+item.name}><span>{item.rank}</span><ProfileAvatar person={members.find(member=>member.id===(item.user_id??item.id))??item} className="previous-avatar"/><strong>{item.name}{item.name===profile?.name?' · вы':''}{item.series_count!==null&&<em>Серий: {Number(item.series_count)||0}</em>}</strong><b>★ {item.points}</b></div>)}</div></section>
     <p className="inactive-rule">Аккаунты не удаляются. Если 45 дней нет активного дня, спортивная часть рейтинга становится 0. 15 000+ шагов считаются активным днём. Персональные штрафы могут уменьшать итоговый балл ниже нуля.</p>
   </main>;
@@ -3491,7 +3498,7 @@ async function fetchUnread(owner){
     await requireRemoteSession(owner);
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
     try{
-      const {data,error}=await supabase.rpc('feed_unread_count').abortSignal(controller.signal);
+      const {data,error}=await supabase.rpc('forma_feed_unread_followed').abortSignal(controller.signal);
       if(error)throw error;
       return Number(data)||0;
     }finally{clearTimeout(timer);}
@@ -3516,16 +3523,24 @@ function FeedBell({userId,onOpen,icon='🔔',updateUnread=false}){
   const unread=count+(updateUnread?1:0);
   return <button className="feed-bell" onClick={onOpen} aria-label="Лента"><span>{icon}</span>{unread>0&&<b>{unread>99?'99+':unread}</b>}</button>;
 }
-function FeedEventCard({event}){
+function FeedEventCard({event,userId,following}){
+  const [menu,setMenu]=useState(false),press=useRef(null),timer=useRef(null);
+  const canFollow=!!event.actor_id&&event.actor_id!==userId;
+  function clearPress(){clearTimeout(timer.current);timer.current=null;press.current=null;}
+  useEffect(()=>()=>clearPress(),[]);
   const copy=feedEventCopy(event),meta=activityMeta(event.activity_type),p=event.payload||{};
-  return <article className={'feed-event '+event.event_type}><span className={'feed-event-icon '+(meta?.accent||'')}>{event.event_type==='new_user'?'👋':event.event_type==='gps_started'?'●':event.event_type==='gps_finished'?'✓':<ActivityGlyph type={event.activity_type} className={meta?.accent||''}/>}</span><div><strong>{copy.title}</strong><p>{copy.body}</p><small>{feedEventDateLabel(event)}</small>{event.event_type==='gps_finished'&&Number(p.avg_speed||0)>0&&<em>Средняя {Number(p.avg_speed).toFixed(1)} км/ч</em>}</div></article>;
+  return <article className={'feed-event '+event.event_type} onContextMenu={e=>{if(canFollow){e.preventDefault();clearPress();setMenu(true);}}} onTouchStart={e=>{if(!canFollow||menu||e.touches.length!==1)return;const t=e.touches[0];press.current={x:t.clientX,y:t.clientY};clearTimeout(timer.current);timer.current=setTimeout(()=>{if(press.current)setMenu(true);},500);}} onTouchMove={e=>{const t=e.touches[0];if(press.current&&t&&(Math.abs(t.clientX-press.current.x)>10||Math.abs(t.clientY-press.current.y)>10))clearPress();}} onTouchEnd={clearPress} onTouchCancel={clearPress}><span className={'feed-event-icon '+(meta?.accent||'')}>{event.event_type==='new_user'?'👋':event.event_type==='gps_started'?'●':event.event_type==='gps_finished'?'✓':<ActivityGlyph type={event.activity_type} className={meta?.accent||''}/>}</span><div><strong>{copy.title}</strong><p>{copy.body}</p><small>{feedEventDateLabel(event)}</small>{event.event_type==='gps_finished'&&Number(p.avg_speed||0)>0&&<em>Средняя {Number(p.avg_speed).toFixed(1)} км/ч</em>}{menu&&canFollow&&<div className="glass-card" style={{padding:8,marginTop:8}}><FollowSwitch actorId={event.actor_id} following={following}/><button type="button" className="secondary-dark" onClick={()=>setMenu(false)}>Закрыть</button></div>}</div></article>;
 }
 const DEFAULT_FEED_SETTINGS={inapp_new_user:true,inapp_gps:true,inapp_activity:true,push_enabled:true,push_new_user:true,push_gps:true,push_activity:true};
 
 function FeedScreen({userId,appUpdate}){
   const notice=appUpdate?.notice;
-  useEffect(()=>{if(notice?.status==='available'&&notice.unread)appUpdate.acknowledge();},[notice?.manifest?.versionCode,notice?.unread]);
-  const {events,status,retry}=useFeedEvents(userId);
+  const following=useFollowing(userId);
+  const [followed,setFollowed]=useState(false),[dismissed,setDismissed]=useState(null);
+  const noticeKey=notice?.status==='available'?'update-'+notice.manifest.versionCode:notice?.status==='incompatible'?'incompatible':null;
+  const showNotice=!STORE_BUILD&&Capacitor.getPlatform()==='android'&&noticeKey&&dismissed!==noticeKey&&!readDismissedNotice(globalThis.localStorage,userId,noticeKey);
+  function dismissNotice(){if(!noticeKey)return;saveDismissedNotice(globalThis.localStorage,userId,noticeKey);setDismissed(noticeKey);if(notice?.status==='available')appUpdate.acknowledge();}
+  const {events,status,retry}=useFeedEvents(userId,{followed});
   const [settings,setSettings]=useState(DEFAULT_FEED_SETTINGS),[settingsOpen,setSettingsOpen]=useState(false),[permission,setPermission]=useState('');
   useEffect(()=>{
     const controller=new AbortController();
@@ -3542,31 +3557,36 @@ function FeedScreen({userId,appUpdate}){
   async function permit(){setPermission((await requestDeviceNotificationPermission())?'Разрешено':'Не разрешено');}
   return <main className="tab-screen feed-screen"><div className="feed-head"><div><p className="eyebrow-dark">Сообщество</p><h1>Лента</h1></div><button onClick={()=>setSettingsOpen(v=>!v)}>⚙</button></div>
     {settingsOpen&&<section className="glass-card feed-settings"><header><strong>Уведомления</strong><button onClick={permit}>Разрешить на телефоне</button></header>{permission&&<small>{permission}</small>}<div className="feed-setting-row"><span>Новые участники</span><button className={settings.inapp_new_user?'on':''} onClick={()=>toggle('inapp_new_user')}>{settings.inapp_new_user?'Вкл':'Выкл'}</button></div><div className="feed-setting-row"><span>GPS старт / финиш</span><button className={settings.inapp_gps?'on':''} onClick={()=>toggle('inapp_gps')}>{settings.inapp_gps?'Вкл':'Выкл'}</button></div><div className="feed-setting-row"><span>Сохранённые активности</span><button className={settings.inapp_activity?'on':''} onClick={()=>toggle('inapp_activity')}>{settings.inapp_activity?'Вкл':'Выкл'}</button></div><hr/><div className="feed-setting-row"><span>Уведомления на телефон</span><button className={settings.push_enabled?'on':''} onClick={()=>toggle('push_enabled')}>{settings.push_enabled?'Вкл':'Выкл'}</button></div>{settings.push_enabled&&<><div className="feed-setting-row minor"><span>Новые участники</span><button className={settings.push_new_user?'on':''} onClick={()=>toggle('push_new_user')}>{settings.push_new_user?'Вкл':'Выкл'}</button></div><div className="feed-setting-row minor"><span>GPS</span><button className={settings.push_gps?'on':''} onClick={()=>toggle('push_gps')}>{settings.push_gps?'Вкл':'Выкл'}</button></div><div className="feed-setting-row minor"><span>Обычные активности</span><button className={settings.push_activity?'on':''} onClick={()=>toggle('push_activity')}>{settings.push_activity?'Вкл':'Выкл'}</button></div></>}</section>}
-    {Capacitor.getPlatform()==='android'&&<section className="glass-card feed-settings" aria-label="Обновление FORMA">
+    {showNotice&&<DismissibleNotice onDismiss={dismissNotice}>
       <header><strong>{notice?.status==='available'?'Новая версия FORMA '+notice.manifest.versionName:'Обновление FORMA'}</strong>
         <button type="button" disabled={appUpdate?.checking} onClick={()=>appUpdate?.check()}>{appUpdate?.checking?'Проверяю…':'Проверить'}</button></header>
       {appUpdate?.error&&<small role="status">{appUpdate.error}</small>}
       {notice?.status==='available'&&<><p>Обновление совместимо с установленной подписью. Не удаляй приложение: Android предложит установить новую версию поверх текущей.</p>
-        <button type="button" className="secondary-dark" onClick={()=>window.open(notice.apkUrl,'_blank','noopener,noreferrer')}>Скачать обновление</button></>}
+        <button type="button" className="secondary-dark" onClick={()=>{window.open(notice.apkUrl,'_blank','noopener,noreferrer');dismissNotice();}}>Скачать обновление</button></>}
       {notice?.status==='incompatible'&&<p role="status">Подписанный канал использует другой ключ. Не удаляй приложение: сначала нужно проверить безопасный перенос данных.</p>}
       {notice?.status==='current'&&<p>Установлена актуальная версия.</p>}
       {(!notice||['unknown','invalid','unknown-installed'].includes(notice.status))&&<p>Пока нет подтверждённой информации об обновлении.</p>}
-    </section>}
-    <DirectUpdatePanel screen="feed"/>
+    </DismissibleNotice>}
+    <div className="feed-setting-row" style={{marginBottom:8}}><button type="button" className={!followed?'on':''} onClick={()=>setFollowed(false)}>Все</button><button type="button" className={followed?'on':''} onClick={()=>setFollowed(true)}>Мои подписки</button></div>
     <div className="feed-list">
       {status==='cached'&&<small role="status">Последние сохранённые события</small>}
       {status==='loading'&&!events.length&&<div className="empty-state" role="status">Загружаем ленту…</div>}
       {status==='error'&&<div className="empty-state"><p role="status">{events.length?'Показаны последние сохранённые события. Не удалось обновить ленту.':'Лента пока не загружалась. Не удалось связаться с базой.'}</p><button type="button" className="secondary-dark" onClick={retry}>Повторить загрузку</button></div>}
       {status==='ready'&&!events.length&&<div className="empty-state">В ленте пока тихо.</div>}
-      {events.map(e=><FeedEventCard key={e.id} event={e}/>)}
+      {events.map(e=><FeedEventCard key={e.id} event={e} userId={userId} following={following}/>)}
     </div>
   </main>;
 }
 function FeedNotificationBridge({userId,isBoss,onOpenFeed}){
+  const following=useFollowing(userId),followRef=useRef(following);followRef.current=following;
   useEffect(()=>{
     if(!userId)return;let alive=true,actionHandle;
     const channel=supabase.channel('forma-feed-device-'+userId).on('postgres_changes',{event:'INSERT',schema:'public',table:'feed_events'},async payload=>{
       const row=payload.new;if(!alive||!row||row.actor_id===userId)return;
+      if(row.event_type!=='new_user'){
+        if(!followRef.current.ready||!followRef.current.ids.includes(row.actor_id))return;
+        try{if(!(await fetchFollowing(userId)).includes(row.actor_id)||!alive)return;}catch{return;}
+      }
       const {data:settings}=await supabase.from('notification_settings').select('*').eq('user_id',userId).maybeSingle();
       if(settings?.push_enabled===false)return;const cat=feedCategory(row.event_type);if(cat==='new_user'&&(isBoss||settings?.push_new_user===false))return;if(cat==='gps'&&settings?.push_gps===false)return;if(cat==='activity'&&settings?.push_activity===false)return;
       const {data}=await supabase.rpc('feed_recent',{p_limit:25});const event=(data||[]).find(x=>x.id===row.id);if(!event)return;const copy=feedEventCopy(event),nid=Array.from(String(row.id)).reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7);await showDeviceNotification(copy.title,copy.body,nid);
