@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {updateSafeToInstall,normalizeDirectUpdateState} from '../src/direct-update.js';
 const source=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const storage=(data={})=>({length:Object.keys(data).length,key:i=>Object.keys(data)[i],getItem:k=>data[k]??null});
-test('installation not allowed outside idle update screen or with any unfinished account workout/GPS',()=>{
+test('installation only on safe screen; persisted drafts and queues are not active recordings',()=>{
  assert.equal(updateSafeToInstall(storage(),'feed'),true);
  assert.equal(updateSafeToInstall(storage(),'about'),true);
  for(const screen of ['gym','coach-workout','outdoor','workout','home','profile','crossfit'])assert.equal(updateSafeToInstall(storage(),screen),false);
@@ -17,7 +17,7 @@ test('installation not allowed outside idle update screen or with any unfinished
   {'forma-expedition-v110':'{"active":true}'},
   {'forma-gps-pending-v21':'[{"id":"g"}]'},
   {'forma-gps-pending-v21':'malformed'},
- ])assert.equal(updateSafeToInstall(storage(rows),'feed'),false);
+ ]){const before=JSON.stringify(rows);assert.equal(updateSafeToInstall(storage(rows),'feed'),true);assert.equal(JSON.stringify(rows),before);}
  assert.equal(updateSafeToInstall(storage({'forma-gps-pending-v21':'[]','forma-expedition-v110':'null'}),'about'),true);
  assert.equal(updateSafeToInstall({get length(){throw Error('storage');}},'about'),false);
 });
@@ -62,7 +62,7 @@ test('background worker never installs; manual path reconfirms manifest, copies 
  assert.doesNotMatch(worker,/startActivity|INSTALL_PACKAGES|PackageInstaller|installVerified/);
  assert.match(worker,/VerifiedUpdateFiles\.wifi\(c\)/);assert.match(worker,/VerifiedUpdateFiles\.enabled\(c\)/);
  assert.match(plugin,/canRequestPackageInstalls\(\)/);assert.match(plugin,/FlaneuringStore\.status\(c\)/);
- assert.match(plugin,/FlaneuringStore\.completed\(c\)/);
+ assert.doesNotMatch(plugin,/FlaneuringStore\.completed\(c\)/);
  assert.match(plugin,/fetchManifest/);assert.match(plugin,/handoffCopy/);assert.match(plugin,/hasWindowFocus\(\)/);
  assert.match(plugin,/FLAG_GRANT_READ_URI_PERMISSION/);assert.doesNotMatch(plugin,/USER_ACTION_NOT_REQUIRED|deletePackage|INSTALL_PACKAGES/);
 });
